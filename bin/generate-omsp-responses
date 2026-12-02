@@ -32,12 +32,10 @@ for path in ${input}/*.manifest.*; do
 	json="{}"
 	hash=$(sha256sum "${path}" | cut -d' ' -f1)
 
-	# Insert manifest hash and revocation status
+	# Insert manifest hash and revocation status, the OMSP server sets the validity period
 	setjson "json" "manifestHash" "$hash"
 	setjson "json" "status"       "good"
-	setjson "json" "thisUpdate"   "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-	setjson "json" "nextUpdate"   "$(date -u +"%Y-%m-%dT%H:%M:%SZ" -d "+7 days")"
-	# Save OMSP response content
+	# Save revocation status
 	outfile="${hash}.json"
 	echo "Writing ${out}/${outfile}"
 	printf "%s\n" "${json}" > "${out}/${outfile}"

@@ -82,12 +82,16 @@ func (s *Server) handleRevocationRequest(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
+	now := time.Now().UTC()
+	thisUpdate := now.Format(time.RFC3339)
+	nextUpdate := now.Add(s.omspValidity).Format(time.RFC3339)
+
 	var omspResp ar.Metadata
 	omspResp.Type = ar.TYPE_OMSP_RESPONSE
 	omspResp.Server = s.omspUrl
-	omspResp.ProducedAt = time.Now().Format(time.RFC3339)
+	omspResp.ProducedAt = thisUpdate
 
-	// Retrieve OMSP responses based on manifest hash from the configured folder
+	// Retrieve the revocation status based on manifest hash from the configured folder
 	for _, hash := range omspReq.ManifestHashes {
 		log.Debugf("Retrieving OMSP response for manifest with hash %v", hash)
 
@@ -104,6 +108,8 @@ func (s *Server) handleRevocationRequest(w http.ResponseWriter, req *http.Reques
 			omspResp.Responses = append(omspResp.Responses, ar.SingleOmspResponse{
 				ManifestHash: hash,
 				Status:       ar.OmspStatusUnknown,
+				ThisUpdate:   thisUpdate,
+				NextUpdate:   nextUpdate,
 			})
 			continue
 		} else if err != nil {
@@ -125,6 +131,10 @@ func (s *Server) handleRevocationRequest(w http.ResponseWriter, req *http.Reques
 			writeHttpError(w, http.StatusInternalServerError, "Failed to unmarshal OMSP response for %v: %v", hash, err)
 			return
 		}
+		// The files only hold the status, the validity period starts with each response
+		singleResp.ManifestHash = hash
+		singleResp.ThisUpdate = thisUpdate
+		singleResp.NextUpdate = nextUpdate
 		omspResp.Responses = append(omspResp.Responses, singleResp)
 	}
 

@@ -125,7 +125,7 @@ func (cmc *Cmc) UpdateOmsps() {
 		if err != nil {
 			requestNewOmsp = true
 		} else {
-			err = s.Unmarshal(omspData, omspResp)
+			err = s.Unmarshal(omspData, &omspResp)
 			if err != nil {
 				requestNewOmsp = true
 			} else {
