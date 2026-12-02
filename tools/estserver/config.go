@@ -121,10 +121,11 @@ type intelPcsConfig struct {
 }
 
 type omspConfig struct {
-	Folder  string   `toml:"folder"   flag:"omsp-folder"   path:"true" usage:"folder with pre-generated revocation status JSON files for SW manifests"`
-	Key     string   `toml:"key"      flag:"omsp-key"      path:"true" usage:"private key for signing OMSP responses"`
-	CaChain []string `toml:"ca_chain" flag:"omsp-ca-chain" path:"true" usage:"comma-separated certificate chain for the OMSP signing key"`
-	Url     string   `toml:"url"      flag:"omsp-url"      usage:"URL of the OMSP endpoint"`
+	Folder   string   `toml:"folder"   flag:"omsp-folder"   path:"true" usage:"folder with revocation status JSON files for SW manifests"`
+	Key      string   `toml:"key"      flag:"omsp-key"      path:"true" usage:"private key for signing OMSP responses"`
+	CaChain  []string `toml:"ca_chain" flag:"omsp-ca-chain" path:"true" usage:"comma-separated certificate chain for the OMSP signing key"`
+	Url      string   `toml:"url"      flag:"omsp-url"      usage:"URL of the OMSP endpoint"`
+	Validity string   `toml:"validity" flag:"omsp-validity" default:"168h" usage:"validity period of OMSP responses as a Go duration string, e.g. 168h"`
 }
 
 type publishConfig struct {
@@ -166,6 +167,7 @@ type Config struct {
 	auth            map[string]internal.AuthMethod
 	omspKey         crypto.PrivateKey
 	omspCaChain     []*x509.Certificate
+	omspValidity    time.Duration
 	certValidity    time.Duration
 	policies        []byte
 	policyEngine    verifier.PolicyEngineSelect
@@ -181,6 +183,14 @@ func (c *Config) Validate(r *config.Report) {
 		r.Errorf("est.cert_validity", "%q is not a duration, e.g. 4320h", c.Est.CertValidity)
 	case d <= 0:
 		r.Errorf("est.cert_validity", "must be positive, got %v", d)
+	}
+
+	d, err = time.ParseDuration(c.Omsp.Validity)
+	switch {
+	case err != nil:
+		r.Errorf("omsp.validity", "%q is not a duration, e.g. 168h", c.Omsp.Validity)
+	case d <= 0:
+		r.Errorf("omsp.validity", "must be positive, got %v", d)
 	}
 
 	if (c.Attestation.Policies == "") != (c.Attestation.PolicyEngine == "") {
@@ -305,6 +315,7 @@ func (c *Config) resolve() error {
 
 	// Validated as part of the configuration
 	c.certValidity, _ = time.ParseDuration(c.Est.CertValidity)
+	c.omspValidity, _ = time.ParseDuration(c.Omsp.Validity)
 
 	return nil
 }

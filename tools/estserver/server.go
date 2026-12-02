@@ -64,10 +64,11 @@ type Server struct {
 	acceptWarn        bool
 
 	//Configuration of OMSP server for fetching manifest revocation information
-	omspFolder  string
-	omspKey     crypto.PrivateKey
-	omspCaChain []*x509.Certificate
-	omspUrl     string
+	omspFolder   string
+	omspKey      crypto.PrivateKey
+	omspCaChain  []*x509.Certificate
+	omspUrl      string
+	omspValidity time.Duration
 }
 
 func NewServer(c *Config) (*Server, error) {
@@ -156,6 +157,7 @@ func NewServer(c *Config) (*Server, error) {
 		omspKey:           c.omspKey,
 		omspCaChain:       c.omspCaChain,
 		omspUrl:           c.Omsp.Url,
+		omspValidity:      c.omspValidity,
 	}
 
 	// EST endpoints

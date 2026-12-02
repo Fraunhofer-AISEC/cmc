@@ -31,13 +31,16 @@ The OMSP server can be started with:
 estserver --config example-setup/configs/est-server.toml
 ```
 It expects the following configuration information in a config file or via commandline:
-* omsp.folder: A folder with pre-generated JSON files specifying the revocation status for each
-manifest named based on the SHA256 hash of the signed manifest (`<hash>.json`).
+* omsp.folder: A folder with JSON files specifying the revocation status for each manifest named
+based on the SHA256 hash of the signed manifest (`<hash>.json`).
 * omsp.key: A private key for signing the OMSP responses.
 * omsp.ca_chain: The certificate chain linking the public key belonging to the private `omsp.key` to
 a trusted CA.
 * omsp.url: The URL of the OMSP endpoint. This must match the URL referrenced in the manifests
 this OMSP server provides a status for.
+* omsp.validity: The validity period of OMSP responses (default `168h`). The server sets
+`thisUpdate` to the current time and `nextUpdate` to the end of the validity period for each
+response.
 
 For the example-setup, OMSP responses can be generated after metadata has been generated and signed,
 e.g.,
@@ -80,9 +83,9 @@ cmcd --config example-setup/configs/cmcd.toml --use-omsp=true --omsp-format json
 Acting as a prover, the CMC generates and sends OMSP Requests to all OMSP servers listed in the used
 manifests. It stores the received OMSP Responses and transfers them as part of the *metadata* in
 the Attestation Report.
-OMSP Responses are only valid for a certain time period (currently 7 days) by including a NextUpdate
-date in the JSON structure (comparable to OCSP NextUpdate) and the CMC prover fetches new OMSP
-responses whenever the stored ones are older than two days.
+OMSP Responses are only valid for the period configured on the OMSP server (default 7 days) by
+including a NextUpdate date in the JSON structure (comparable to OCSP NextUpdate) and the CMC prover
+fetches new OMSP responses whenever the stored ones are older than two days.
 
 Acting as a verifier, the CMC validates the signatures of the provided OmspResponses and checks the
 revocation status for all utilized manifests. It is currently built to fail remote attestation in
