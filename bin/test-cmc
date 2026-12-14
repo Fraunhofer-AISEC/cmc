@@ -11,14 +11,17 @@ data="${dir}/data-test"
 export CMC_DATA="${data}"
 
 usage() {
-    echo "Usage: $(basename "$0") [--include-omsp]"
+    echo "Usage: $(basename "$0") [--include-omsp] [--p11]"
     echo "  --include-omsp  also test OMSP revocation checks (doubles the test matrix)"
+    echo "  --p11           also test metadata signed with a PKCS#11 token"
 }
 
 include_omsp=false
+include_p11=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --include-omsp) include_omsp=true ;;
+        --p11) include_p11=true ;;
         -h|--help) usage; exit 0 ;;
         *) usage; exit 1 ;;
     esac
@@ -50,6 +53,9 @@ cleanup() {
     kill_process "cmcd"
     kill_process "cmcctl"
     kill_process "estserver"
+    if [[ "${include_p11}" == "true" && -n "${p11_dir:-}" ]]; then
+        rm -rf "${p11_dir}" > /dev/null 2>&1 || true
+    fi
     if [[ -t 0 ]]; then
         stty sane
     fi
@@ -170,6 +176,8 @@ log_dir="${data}/logs"
 
 metadata_raw="${data}/metadata-raw"
 metadata_signed="${data}/metadata-signed"
+metadata_signed_p11="${data}/metadata-signed-p11"
+p11_dir="${data}/p11"
 omsp_data="${data}/omsp-raw"
 storage="${data}/cmc-internal"
 ctrlog="${data}/cmc-container-measurements"
@@ -203,7 +211,6 @@ cmc_params=(
     "--enrollment-auth" "none" \
     "--tpm-endorsement" "est:https://localhost:9000" \
     "--enrollment-server" "est:https://localhost:9000" \
-    "--metadata" "file://${metadata_signed}" \
     "--drivers" "tpm,sw" \
     "--hash-alg" "sha256" \
     "--log-level" "trace" \
@@ -229,6 +236,13 @@ result_params="--result ${data}/attestation-result.json"
 tls_params="--mtls --attest mutual --key-config ec256 --key-type tpm --key-id ${data}/key-id"
 
 attest_success=("success" "fail")
+
+# Metadata is always signed with a key on disk. With --p11, the whole matrix is additionally run
+# with metadata signed by a key held in a freshly created SoftHSM token
+signers=("key")
+if [[ "${include_p11}" == "true" ]]; then
+    signers+=("p11")
+fi
 
 ar_serializers=("json" "cbor")
 
@@ -303,6 +317,16 @@ sudo -n rm -rf "${log_dir}"
 
 mkdir -p "${log_dir}"
 
+# Create a fresh PKCS#11 token for the PKCS#11 signing tests. It is removed again on exit
+if [[ "${include_p11}" == "true" ]]; then
+    echo "Creating PKCS#11 test token..."
+    if ! "${dir}/bin/setup-p11-token" > "${log_dir}/setup-p11-token.log" 2>&1; then
+        echo "PKCS#11 token setup failed, see ${log_dir}/setup-p11-token.log"
+        tail -n "${log_tail_lines}" "${log_dir}/setup-p11-token.log"
+        exit 1
+    fi
+fi
+
 # Start est server
 echo "Starting est server..."
 setsid -w sudo -n "${estserver}" "${est_params[@]}" \
@@ -327,89 +351,105 @@ do
         if [[ "${success}" == "success" ]]; then
             "${dir}/bin/generate-app-manifest-tpm" "${omsp_args[@]}" >> "${metadata_log}" 2>&1
         fi
-        "${dir}/bin/sign-metadata" "${ar_serializer}" >> "${metadata_log}" 2>&1
-        if [[ "${include_omsp}" == "true" ]]; then
-            "${dir}/bin/generate-omsp-responses" >> "${metadata_log}" 2>&1
-        fi
 
-        # Test CMC with the parameter matrix
-        for api_serializer in "${api_serializers[@]}"
+        # Test CMC with the parameter matrix for each metadata signer
+        for signer in "${signers[@]}"
         do
-            for omsp_serializer in "${omsp_serializers[@]}"
+            if [[ "${signer}" == "p11" ]]; then
+                signed_dir="${metadata_signed_p11}"
+                echo "Signing ${ar_serializer} metadata with PKCS#11 =========================================="
+                "${dir}/bin/sign-metadata-p11" "${ar_serializer}" >> "${metadata_log}" 2>&1
+            else
+                signed_dir="${metadata_signed}"
+                echo "Signing ${ar_serializer} metadata with key =============================================="
+                "${dir}/bin/sign-metadata" "${ar_serializer}" >> "${metadata_log}" 2>&1
+            fi
+
+            if [[ "${include_omsp}" == "true" ]]; then
+                rm -rf -- "${omsp_data}"
+                "${dir}/bin/generate-omsp-responses" "${signed_dir}" \
+                    >> "${metadata_log}" 2>&1
+            fi
+
+            for api_serializer in "${api_serializers[@]}"
             do
-                for endpoint in "${endpoints[@]}"
+                for omsp_serializer in "${omsp_serializers[@]}"
                 do
-                    api="${endpoint%%://*}"
-                    transport="tcp"
-                    if [[ "${endpoint#*://}" == /* ]]; then
-                        transport="unix"
-                    fi
-                    cmc_log="${log_dir}/cmcd_${success}_${ar_serializer}_${api_serializer}_${omsp_serializer}_${api}_${transport}.log"
-
-                    omsp_format=()
-                    if [[ "${include_omsp}" == "true" ]]; then
-                        omsp_format=("--omsp-format" "${omsp_serializer}")
-                    fi
-
-                    echo "Starting cmcd"
-                    setsid -w sudo -n "${cmcd}" \
-                        "${cmc_params[@]}" \
-                        --log-file "${cmc_log}" \
-                        "${omsp_format[@]}" \
-                        --cmc "${endpoint}" \
-                        < /dev/null > "${cmc_log}.out" 2>&1 \
-                        &
-                    cmc_pid="$!"
-                    disown
-                    wait_for_message "$cmc_pid" "${cmc_log}" "Waiting for.*requests"
-                    echo "Restarted cmcd -----------------------------------------------------------------"
-
-                    for j in "${!commands_server[@]}"
+                    for endpoint in "${endpoints[@]}"
                     do
-                        server_log="${log_dir}/cmcctl_${success}_${ar_serializer}_${api_serializer}_${omsp_serializer}_${api}_${transport}_${commands_server[j]}.log"
-                        client_log="${log_dir}/cmcctl_${success}_${ar_serializer}_${api_serializer}_${omsp_serializer}_${api}_${transport}_${commands_client[j]}.log"
+                        api="${endpoint%%://*}"
+                        transport="tcp"
+                        if [[ "${endpoint#*://}" == /* ]]; then
+                            transport="unix"
+                        fi
+                        cmc_log="${log_dir}/cmcd_${success}_${ar_serializer}_${signer}_${api_serializer}_${omsp_serializer}_${api}_${transport}.log"
 
-                        printf "TEST CMD %-8s | ATT %-7s | AR %s | SER %s | OMSP %s | API %-6s | NET %s\t" "${commands_client[j]}" "${success}" "${ar_serializer}" "${api_serializer}" "${omsp_serializer}" "${api}" "${transport}"
-
-                        setsid -w cmcctl \
-                            "${commands_server[j]}" \
-                            "${cmcctl_params[@]}" \
-                            --log-file "${server_log}" \
-                            --cmc "${endpoint}" \
-                            --serialization ${api_serializer} \
-                            ${commands_params_server[j]} \
-                            < /dev/null > "${server_log}.out" 2>&1 \
-                            &
-                        disown
-                        wait_for_message $! "${server_log}" "${commands_server_ready_msg[j]}"
-
-                        set +e
-                        setsid -w timeout "${wait_timeout}" cmcctl \
-                            "${commands_client[j]}" \
-                            "${cmcctl_params[@]}" \
-                            --log-file "${client_log}" \
-                            --serialization "${api_serializer}" \
-                            --cmc "${endpoint}" \
-                            ${commands_params_client[j]} \
-                            < /dev/null > "${client_log}.out" 2>&1
-                        set -e
-
-                        if [[ "${success}" == "success" ]]; then
-                            wait_msg_server="${commands_server_success_msg[j]}"
-                            wait_msg_client="${commands_client_success_msg[j]}"
-                        else
-                            wait_msg_server="${commands_server_fail_msg[j]}"
-                            wait_msg_client="${commands_client_fail_msg[j]}"
+                        omsp_format=()
+                        if [[ "${include_omsp}" == "true" ]]; then
+                            omsp_format=("--omsp-format" "${omsp_serializer}")
                         fi
 
-                        # Verify the server and client output
-                        check_message "${server_log}" "${wait_msg_server}"
-                        check_message "${client_log}" "${wait_msg_client}"
-                        printf "[\033[32;1m  OK  \033[0m]\n"
+                        echo "Starting cmcd"
+                        setsid -w sudo -n "${cmcd}" \
+                            "${cmc_params[@]}" \
+                            --metadata "file://${signed_dir}" \
+                            --log-file "${cmc_log}" \
+                            "${omsp_format[@]}" \
+                            --cmc "${endpoint}" \
+                            < /dev/null > "${cmc_log}.out" 2>&1 \
+                            &
+                        cmc_pid="$!"
+                        disown
+                        wait_for_message "$cmc_pid" "${cmc_log}" "Waiting for.*requests"
+                        echo "Restarted cmcd -----------------------------------------------------------------"
 
-                        kill_process "cmcctl"
+                        for j in "${!commands_server[@]}"
+                        do
+                            server_log="${log_dir}/cmcctl_${success}_${ar_serializer}_${signer}_${api_serializer}_${omsp_serializer}_${api}_${transport}_${commands_server[j]}.log"
+                            client_log="${log_dir}/cmcctl_${success}_${ar_serializer}_${signer}_${api_serializer}_${omsp_serializer}_${api}_${transport}_${commands_client[j]}.log"
+
+                            printf "TEST CMD %-8s | ATT %-7s | SIG %-3s | AR %s | SER %s | OMSP %s | API %-6s | NET %s\t" "${commands_client[j]}" "${success}" "${signer}" "${ar_serializer}" "${api_serializer}" "${omsp_serializer}" "${api}" "${transport}"
+
+                            setsid -w cmcctl \
+                                "${commands_server[j]}" \
+                                "${cmcctl_params[@]}" \
+                                --log-file "${server_log}" \
+                                --cmc "${endpoint}" \
+                                --serialization ${api_serializer} \
+                                ${commands_params_server[j]} \
+                                < /dev/null > "${server_log}.out" 2>&1 \
+                                &
+                            disown
+                            wait_for_message $! "${server_log}" "${commands_server_ready_msg[j]}"
+
+                            set +e
+                            setsid -w timeout "${wait_timeout}" cmcctl \
+                                "${commands_client[j]}" \
+                                "${cmcctl_params[@]}" \
+                                --log-file "${client_log}" \
+                                --serialization "${api_serializer}" \
+                                --cmc "${endpoint}" \
+                                ${commands_params_client[j]} \
+                                < /dev/null > "${client_log}.out" 2>&1
+                            set -e
+
+                            if [[ "${success}" == "success" ]]; then
+                                wait_msg_server="${commands_server_success_msg[j]}"
+                                wait_msg_client="${commands_client_success_msg[j]}"
+                            else
+                                wait_msg_server="${commands_server_fail_msg[j]}"
+                                wait_msg_client="${commands_client_fail_msg[j]}"
+                            fi
+
+                            # Verify the server and client output
+                            check_message "${server_log}" "${wait_msg_server}"
+                            check_message "${client_log}" "${wait_msg_client}"
+                            printf "[\033[32;1m  OK  \033[0m]\n"
+
+                            kill_process "cmcctl"
+                        done
+                        kill_process "cmcd"
                     done
-                    kill_process "cmcd"
                 done
             done
         done

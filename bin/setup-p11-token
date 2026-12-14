@@ -1,0 +1,141 @@
+#!/bin/bash
+
+set -euo pipefail
+
+trap '[ $? -eq 0 ] && exit 0; printf "%s failed\n" "$0"' EXIT
+dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)"
+source "${dir}/bin/utils.sh"
+
+require_bins softhsm2-util openssl cfssl cfssljson pkcs11-tool
+
+data="${CMC_DATA:-${dir}/data}"
+pki="${data}/pki"
+p11="${data}/p11"
+input="${dir}/example-setup/pki-input"
+
+if [[ ! -f "${pki}/ca.pem" || ! -f "${pki}/ca-key.pem" ]]; then
+    echo "CA not found in ${pki}. Did you run the setup-pki script? Abort.."
+    exit 1
+fi
+
+# Locate the SoftHSM PKCS#11 module unless it was specified explicitly
+p11_lib="${P11_LIB:-}"
+if [[ -z "${p11_lib}" ]]; then
+    for candidate in \
+        /usr/lib/softhsm/libsofthsm2.so \
+        /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so \
+        /usr/lib64/softhsm/libsofthsm2.so \
+        /usr/local/lib/softhsm/libsofthsm2.so; do
+        if [[ -f "${candidate}" ]]; then
+            p11_lib="${candidate}"
+            break
+        fi
+    done
+fi
+if [[ -z "${p11_lib}" ]]; then
+    echo "SoftHSM PKCS#11 module not found. Set P11_LIB to the module path. Abort.."
+    exit 1
+fi
+
+token_label="cmc-test-token"
+token_pin="1234"
+token_so_pin="5678"
+key_label="cmc-test-signing-key"
+key_id="01"
+key_cn="CMC Test PKCS#11 Signing Certificate"
+
+echo "Using ${p11} as SoftHSM token directory"
+echo "Using ${p11_lib} as PKCS#11 module"
+
+# Always start with a brand new token
+rm -rf "${p11}"
+mkdir -p "${p11}/tokens"
+
+cat > "${p11}/softhsm2.conf" <<EOF
+directories.tokendir = ${p11}/tokens
+objectstore.backend = file
+log.level = ERROR
+slots.removable = false
+EOF
+export SOFTHSM2_CONF="${p11}/softhsm2.conf"
+
+echo "Initializing token ${token_label}"
+softhsm2-util --init-token --free --label "${token_label}" \
+    --so-pin "${token_so_pin}" --pin "${token_pin}"
+
+# Generate a key and certificate chain for the token with the test CA. The key is imported into
+# the token below, so that the private key is only used via PKCS#11 afterwards
+cat > "${p11}/cert.json" <<EOF
+{
+    "CN": "${key_cn}",
+    "names": [
+        {
+            "C": "DE",
+            "L": "Test City",
+            "O": "Test Company",
+            "OU": "Test Organizational Unit"
+        }
+    ]
+}
+EOF
+
+echo "Generating certificate chain for the token key"
+cfssl genkey -config "${input}/cfssl-ca-config.json" -profile leafcert "${p11}/cert.json" \
+    | cfssljson -bare "${p11}/p11-cert"
+cfssl sign -ca "${pki}/ca.pem" -ca-key "${pki}/ca-key.pem" -profile leafcert \
+    -config "${input}/cfssl-ca-config.json" "${p11}/p11-cert.csr" \
+    | cfssljson -bare "${p11}/p11-cert"
+
+echo "Importing key into token ${token_label}"
+openssl pkcs8 -topk8 -nocrypt -in "${p11}/p11-cert-key.pem" -out "${p11}/p11-key.pem"
+softhsm2-util --import "${p11}/p11-key.pem" --token "${token_label}" \
+    --label "${key_label}" --id "${key_id}" --pin "${token_pin}"
+
+# The private key is only used via the token from now on
+rm -f "${p11}/p11-cert-key.pem" "${p11}/p11-key.pem"
+
+# Verification that the token exposes the imported private and public key matching the
+# certificate
+objects="$(
+    pkcs11-tool --module "${p11_lib}" \
+        --token-label "${token_label}" --login --pin "${token_pin}" \
+        --list-objects --type privkey --id "${key_id}"
+)"
+
+if ! grep -q "Private Key Object" <<< "${objects}"; then
+    echo "Expected private key ${key_id} not found through ${p11_lib}" >&2
+    exit 1
+fi
+
+pkcs11-tool --module "${p11_lib}" \
+    --token-label "${token_label}" --login --pin "${token_pin}" \
+    --read-object --type pubkey --id "${key_id}" \
+    --output-file "${p11}/token-pub.der"
+
+openssl pkey -pubin -inform DER -in "${p11}/token-pub.der" \
+    -outform DER -out "${p11}/token-pub-normalized.der"
+
+openssl x509 -in "${p11}/p11-cert.pem" -pubkey -noout |
+    openssl pkey -pubin -outform DER -out "${p11}/cert-pub.der"
+
+if ! cmp -s "${p11}/token-pub-normalized.der" "${p11}/cert-pub.der"; then
+    echo "Token public key does not match the certificate" >&2
+    exit 1
+fi
+
+rm -f -- "${p11}/token-pub.der" \
+    "${p11}/token-pub-normalized.der" "${p11}/cert-pub.der"
+
+cat > "${p11}/p11.env" <<EOF
+export SOFTHSM2_CONF=$(printf '%q' "${SOFTHSM2_CONF}")
+export P11_LIB=$(printf '%q' "${p11_lib}")
+export P11_TOKEN_LABEL=$(printf '%q' "${token_label}")
+export P11_PIN=$(printf '%q' "${token_pin}")
+export P11_KEY_LABEL=$(printf '%q' "${key_label}")
+export P11_KEY_ID=$(printf '%q' "${key_id}")
+export P11_CERT=$(printf '%q' "${p11}/p11-cert.pem")
+export P11_CA=$(printf '%q' "${pki}/ca.pem")
+EOF
+chmod 600 "${p11}/p11.env"
+
+echo "PKCS#11 test token ready"
