@@ -79,30 +79,12 @@ func (s *Server) Handler() http.Handler {
 }
 
 // Serve provides the RVPS API via HTTPS on addr until the context is cancelled
-func (s *Server) Serve(ctx context.Context, addr string, tlsKey crypto.PrivateKey, tlsCaChain []*x509.Certificate) error {
+func (s *Server) Serve(ctx context.Context, addr string, tlsKey crypto.PrivateKey, tlsCaChain, clientCas []*x509.Certificate) error {
 	// the service is only provided via tls
 	if tlsKey == nil || len(tlsCaChain) == 0 {
 		return errors.New("tls key and certificate chain are required")
 	}
-
-	// configure the tls parameter
-	var tlsUnpackedChain [][]byte
-	for _, c := range tlsCaChain {
-		tlsUnpackedChain = append(tlsUnpackedChain, c.Raw)
-	}
-	tlsCfg := &tls.Config{
-		MinVersion:       tls.VersionTLS12,
-		CurvePreferences: []tls.CurveID{tls.CurveP521, tls.CurveP384, tls.CurveP256},
-		ClientAuth:       tls.NoClientCert,
-		ClientCAs:        nil,
-		Certificates: []tls.Certificate{
-			{
-				Certificate: tlsUnpackedChain,
-				PrivateKey:  tlsKey,
-				Leaf:        tlsCaChain[0],
-			},
-		},
-	}
+	tlsCfg := newTlsConfig(tlsKey, tlsCaChain, clientCas)
 
 	// try to create the http server and start it
 	httpServer := http.Server{
@@ -131,6 +113,37 @@ func (s *Server) Serve(ctx context.Context, addr string, tlsKey crypto.PrivateKe
 		}
 		return nil
 	}
+}
+
+func newTlsConfig(tlsKey crypto.PrivateKey, tlsCaChain, clientCas []*x509.Certificate) *tls.Config {
+	var tlsUnpackedChain [][]byte
+	for _, c := range tlsCaChain {
+		tlsUnpackedChain = append(tlsUnpackedChain, c.Raw)
+	}
+	tlsCfg := &tls.Config{
+		MinVersion:       tls.VersionTLS12,
+		CurvePreferences: []tls.CurveID{tls.CurveP521, tls.CurveP384, tls.CurveP256},
+		ClientAuth:       tls.NoClientCert,
+		ClientCAs:        nil,
+		Certificates: []tls.Certificate{
+			{
+				Certificate: tlsUnpackedChain,
+				PrivateKey:  tlsKey,
+				Leaf:        tlsCaChain[0],
+			},
+		},
+	}
+
+	// check if client authentication is configured, in which case it is required for all endpoints
+	if len(clientCas) > 0 {
+		log.Infof("Requiring client certificates")
+		tlsCfg.ClientCAs = x509.NewCertPool()
+		for _, ca := range clientCas {
+			tlsCfg.ClientCAs.AddCert(ca)
+		}
+		tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+	return tlsCfg
 }
 
 func handleNotFound(resp http.ResponseWriter, req *http.Request) {

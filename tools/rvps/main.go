@@ -106,5 +106,5 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return srv.Serve(ctx, c.Http.Address, c.tlsKey, c.tlsCaChain)
+	return srv.Serve(ctx, c.Http.Address, c.tlsKey, c.tlsCaChain, c.clientCas)
 }

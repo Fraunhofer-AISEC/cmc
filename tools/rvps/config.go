@@ -31,6 +31,7 @@ type httpConfig struct {
 	Address    string   `toml:"address"      flag:"addr"         default:"localhost:8081" usage:"HTTPS listen address"`
 	TlsKey     string   `toml:"tls_key"      flag:"tls-key"      default:"{data}/tls-key.pem" path:"true" usage:"TLS key for the RVPS HTTPS server"`
 	TlsCaChain []string `toml:"tls_ca_chain" flag:"tls-ca-chain" default:"{data}/tls-chain.pem" path:"true" usage:"comma-separated paths to TLS certificate chain for the RVPS HTTPS server"`
+	ClientCas  []string `toml:"client_cas"   flag:"client-cas"   path:"true" usage:"comma-separated paths to CAs for TLS client certificate authentication (PEM or DER). If set, all clients must present a certificate issued by one of them"`
 }
 
 // Validate requires the TLS key and certificate chain, as there is no plain HTTP mode
@@ -88,12 +89,12 @@ type Config struct {
 	metadataCas []*x509.Certificate
 	tlsKey      crypto.PrivateKey
 	tlsCaChain  []*x509.Certificate
+	clientCas   []*x509.Certificate
 }
 
 // resolve loads the keys and certificates the validated configuration points to.
 // Unlike loading and validating, this touches the file system.
 func (c *Config) resolve() error {
-
 	var err error
 
 	// Every certificate of every file is loaded as an individual trust anchor
@@ -113,6 +114,20 @@ func (c *Config) resolve() error {
 	c.tlsCaChain, err = internal.ReadCerts(c.Http.TlsCaChain)
 	if err != nil {
 		return fmt.Errorf("http.tls_ca_chain: failed to load TLS certificate chain: %w", err)
+	}
+
+	// Check if client authentication has been requested
+	if len(c.Http.ClientCas) > 0 {
+		c.clientCas, err = internal.ReadCerts(c.Http.ClientCas)
+		if err != nil {
+			return fmt.Errorf("http.client_cas: failed to load client CAs: %w", err)
+		}
+		if len(c.clientCas) == 0 {
+			return fmt.Errorf("http.client_cas: no client CA certificates found")
+		}
+		for _, ca := range c.clientCas {
+			log.Infof("Trusting client CA %v", ca.Subject)
+		}
 	}
 
 	return nil
