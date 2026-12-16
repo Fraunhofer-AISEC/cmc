@@ -39,6 +39,21 @@ type Filter struct {
 	Signer string
 }
 
+type ReferenceHash struct {
+	Algorithm string
+	Hash      string
+}
+
+type References struct {
+	Hashes    []ReferenceHash
+	Manifests []string
+}
+
+type HashMatch struct {
+	ReferenceHash
+	Entry EntryInfo
+}
+
 // blob store for reading and writing and fetching persistent binary blobs
 // 'ctx' optional and only for environments, which require it
 type BlobStore interface {
@@ -52,8 +67,10 @@ type BlobStore interface {
 // id's reference the blobs stored in a blob store
 type Index interface {
 	Close()
-	Insert(ctx context.Context, e EntryInfo) (bool, error)
+	Insert(ctx context.Context, e EntryInfo, refs References) (bool, error)
 	ByID(ctx context.Context, id string) (*EntryInfo, error)
 	Latest(ctx context.Context, kind, name string, signer *string) (*EntryInfo, error)
 	List(ctx context.Context, f Filter, offset uint) ([]EntryInfo, error)
+	ResolveHashes(ctx context.Context, hashes []ReferenceHash) ([]HashMatch, error)
+	ResolveImages(ctx context.Context, manifests []string) ([]EntryInfo, error)
 }

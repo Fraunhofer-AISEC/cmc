@@ -302,7 +302,7 @@ func (s *Server) handleUpload(resp http.ResponseWriter, req *http.Request) {
 		handleInternalError(resp, fmt.Sprintf("failed to store metadata blob: %v", err))
 		return
 	}
-	inserted, err := s.index.Insert(req.Context(), *entry)
+	inserted, err := s.index.Insert(req.Context(), *entry, store.References{})
 	if err != nil {
 		handleInternalError(resp, fmt.Sprintf("failed to insert metadata: %v", err))
 		return

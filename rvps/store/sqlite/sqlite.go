@@ -74,6 +74,26 @@ func NewSQLiteIndex(path string) (*SQLite, error) {
 		return nil, fmt.Errorf("failed to create sqlite3 database index index_metadata_type_name_version: %w", err)
 	}
 
+	// check if the reference hash table already exists or create it (reverse lookup from a reference value to the manifests containing it)
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS reference_hash (
+	algorithm TEXT NOT NULL,
+	hash TEXT NOT NULL,
+	manifest_id TEXT NOT NULL,
+	PRIMARY KEY(algorithm, hash, manifest_id)
+	) WITHOUT ROWID`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to create sqlite3 database table reference_hash: %w", err)
+	}
+
+	// check if the image manifest table already exists or create it (lookup from a manifest name to the image descriptions referencing it)
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS image_manifest (
+	manifest_name TEXT NOT NULL,
+	image_id TEXT NOT NULL,
+	PRIMARY KEY(manifest_name, image_id)
+	) WITHOUT ROWID`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to create sqlite3 database table image_manifest: %w", err)
+	}
 	return &SQLite{db: db}, nil
 }
 
@@ -81,10 +101,17 @@ func (s *SQLite) Close() {
 	s.db.Close()
 }
 
-func (s *SQLite) Insert(ctx context.Context, e store.EntryInfo) (bool, error) {
+func (s *SQLite) Insert(ctx context.Context, e store.EntryInfo, refs store.References) (bool, error) {
+	// use a transaction, given that the insert consists of multiple table manipulations
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to begin sqlite3 transaction: %w", err)
+	}
+	defer tx.Rollback()
+
 	// try to insert the entry into the table
 	exec := fmt.Sprintf(`INSERT OR IGNORE INTO metadata (%v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, tableQuery)
-	res, err := s.db.ExecContext(ctx, exec, e.Id, e.Type, e.Name, e.Version, e.VersionTime, e.Signer, e.Format, e.Origin, e.Created)
+	res, err := tx.ExecContext(ctx, exec, e.Id, e.Type, e.Name, e.Version, e.VersionTime, e.Signer, e.Format, e.Origin, e.Created)
 	if err != nil {
 		return false, fmt.Errorf("failed to insert into sqlite3 database: %w", err)
 	}
@@ -94,7 +121,42 @@ func (s *SQLite) Insert(ctx context.Context, e store.EntryInfo) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("failed to check affected rows: %w", err)
 	}
-	return count > 0, nil
+	if count == 0 {
+		return false, nil
+	}
+
+	// insert all of the reference hashes mapping back to the entry
+	if len(refs.Hashes) > 0 {
+		stmt, err := tx.PrepareContext(ctx, "INSERT OR IGNORE INTO reference_hash (algorithm, hash, manifest_id) VALUES (?, ?, ?)")
+		if err != nil {
+			return false, fmt.Errorf("failed to prepare reference hash insertion: %w", err)
+		}
+		defer stmt.Close()
+		for _, hash := range refs.Hashes {
+			if _, err := stmt.ExecContext(ctx, hash.Algorithm, hash.Hash, e.Id); err != nil {
+				return false, fmt.Errorf("failed to insert reference hash into sqlite3 database: %w", err)
+			}
+		}
+	}
+
+	// insert all of the linked manifest names mapping back to the entry
+	if len(refs.Manifests) > 0 {
+		stmt, err := tx.PrepareContext(ctx, "INSERT OR IGNORE INTO image_manifest (manifest_name, image_id) VALUES (?, ?)")
+		if err != nil {
+			return false, fmt.Errorf("failed to prepare image manifest insertion: %w", err)
+		}
+		defer stmt.Close()
+		for _, name := range refs.Manifests {
+			if _, err := stmt.ExecContext(ctx, name, e.Id); err != nil {
+				return false, fmt.Errorf("failed to insert image manifest into sqlite3 database: %w", err)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("failed to commit sqlite3 transaction: %w", err)
+	}
+	return true, nil
 }
 
 func (s *SQLite) ByID(ctx context.Context, id string) (*store.EntryInfo, error) {
@@ -140,6 +202,91 @@ func (s *SQLite) List(ctx context.Context, f store.Filter, offset uint) ([]store
 	return rowsToEntries(rows)
 }
 
+func (s *SQLite) ResolveHashes(ctx context.Context, hashes []store.ReferenceHash) ([]store.HashMatch, error) {
+	if len(hashes) == 0 {
+		return nil, nil
+	}
+
+	// resolve all hashes within a single read transaction, to ensure one consistent state
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin sqlite3 transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// create the query for the manifests containing a hash (via the primary key of the reference hash table)
+	stmt, err := tx.PrepareContext(ctx, fmt.Sprintf(`SELECT %v FROM
+	reference_hash AS h INNER JOIN metadata ON metadata.id = h.manifest_id
+	WHERE h.algorithm = ? AND h.hash = ? ORDER BY metadata.sequence`, tableQuery))
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare sqlite3 reference hash resolution: %w", err)
+	}
+	defer stmt.Close()
+
+	// look up each distinct hash and collect the matches (in the order of the hashes)
+	var matches []store.HashMatch
+	seen := make(map[store.ReferenceHash]bool, len(hashes))
+	for _, hash := range hashes {
+		if seen[hash] {
+			continue
+		}
+		seen[hash] = true
+
+		entries, err := queryEntries(ctx, stmt, hash.Algorithm, hash.Hash)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve reference hash from sqlite3 database: %w", err)
+		}
+		for _, e := range entries {
+			matches = append(matches, store.HashMatch{ReferenceHash: hash, Entry: e})
+		}
+	}
+	return matches, nil
+}
+
+func (s *SQLite) ResolveImages(ctx context.Context, manifests []string) ([]store.EntryInfo, error) {
+	if len(manifests) == 0 {
+		return nil, nil
+	}
+
+	// resolve all names within a single read transaction, to ensure one consistent state
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin sqlite3 transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// create the query for the image descriptions referencing a manifest name
+	stmt, err := tx.PrepareContext(ctx, fmt.Sprintf(`SELECT %v FROM
+	image_manifest AS i INNER JOIN metadata ON metadata.id = i.image_id
+	WHERE i.manifest_name = ? ORDER BY metadata.sequence`, tableQuery))
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare sqlite3 image resolution: %w", err)
+	}
+	defer stmt.Close()
+
+	// look up each distinct name and collect the images, which have not been found by a previous name
+	var images []store.EntryInfo
+	seenNames, seenImages := make(map[string]bool, len(manifests)), make(map[string]bool)
+	for _, name := range manifests {
+		if seenNames[name] {
+			continue
+		}
+		seenNames[name] = true
+
+		entries, err := queryEntries(ctx, stmt, name)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve image descriptions from sqlite3 database: %w", err)
+		}
+		for _, e := range entries {
+			if !seenImages[e.Id] {
+				seenImages[e.Id] = true
+				images = append(images, e)
+			}
+		}
+	}
+	return images, nil
+}
+
 func (s *SQLite) fetch(ctx context.Context, query string, args ...any) (*store.EntryInfo, error) {
 	// perform the actual query for the given information
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -159,6 +306,14 @@ func (s *SQLite) fetch(ctx context.Context, query string, args ...any) (*store.E
 	return &entries[0], nil
 }
 
+func queryEntries(ctx context.Context, stmt *sql.Stmt, args ...any) ([]store.EntryInfo, error) {
+	rows, err := stmt.QueryContext(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return rowsToEntries(rows)
+}
 func rowsToEntries(rows *sql.Rows) ([]store.EntryInfo, error) {
 	var entries []store.EntryInfo
 
