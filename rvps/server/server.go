@@ -286,12 +286,13 @@ func (s *Server) handleUpload(resp http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// try to parse the uploaded metadata
-	entry, err := ParseMetadata(body, s.metadataCAs)
+	// try to parse the uploaded metadata and extract the references of it
+	bundle, err := ParseMetadata(body, s.metadataCAs)
 	if err != nil {
 		handleBadRequest(resp, "failed to parse metadata: %v", err)
 		return
 	}
+	entry, refs := &bundle.Info, ExtractReferences(bundle.parsed)
 
 	// setup the load-parameter (will be discarded, if the entry is not actually inserted)
 	entry.Created = time.Now().UTC().Format(time.RFC3339)
@@ -302,7 +303,7 @@ func (s *Server) handleUpload(resp http.ResponseWriter, req *http.Request) {
 		handleInternalError(resp, fmt.Sprintf("failed to store metadata blob: %v", err))
 		return
 	}
-	inserted, err := s.index.Insert(req.Context(), *entry, store.References{})
+	inserted, err := s.index.Insert(req.Context(), *entry, refs)
 	if err != nil {
 		handleInternalError(resp, fmt.Sprintf("failed to insert metadata: %v", err))
 		return
@@ -314,7 +315,8 @@ func (s *Server) handleUpload(resp http.ResponseWriter, req *http.Request) {
 		log.Infof("Metadata %v %v with id %v already exists", entry.Type, entry.Name, entry.Id)
 		result = "already exists"
 	} else {
-		log.Infof("Inserted %v %v version %v (id %v) into the index", entry.Type, entry.Name, entry.Version, entry.Id)
+		log.Infof("Inserted %v %v version %v (id %v) with %v reference hashes and %v referenced manifests into the index",
+			entry.Type, entry.Name, entry.Version, entry.Id, len(refs.Hashes), len(refs.Manifests))
 	}
 
 	// return the successful insertion

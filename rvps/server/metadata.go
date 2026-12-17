@@ -62,7 +62,7 @@ func ResolveMetadataType(kind string) (string, bool) {
 	return "", false
 }
 
-func ParseMetadata(raw []byte, cas []*x509.Certificate) (*store.EntryInfo, error) {
+func ParseMetadata(raw []byte, cas []*x509.Certificate) (*MetadataBundle, error) {
 	// compute the id over the data (the id of a metadata item is the digest of its entire signed blob)
 	digest := sha256.Sum256(raw)
 	id := hex.EncodeToString(digest[:])
@@ -133,7 +133,7 @@ func ParseMetadata(raw []byte, cas []*x509.Certificate) (*store.EntryInfo, error
 	}
 
 	// assemble the new parsed metadata structure (leave creation time, and origin empty, will be populated by caller)
-	entry := &store.EntryInfo{
+	entry := store.EntryInfo{
 		Id:          id,
 		Type:        meta.Type,
 		Name:        meta.Name,
@@ -145,8 +145,9 @@ func ParseMetadata(raw []byte, cas []*x509.Certificate) (*store.EntryInfo, error
 		Origin:      "",
 	}
 	log.Debugf("Parsed %v %v (id %v; version %v; signer %v)", entry.Type, entry.Name, entry.Id, entry.Version, entry.Signer)
-	return entry, nil
+	return &MetadataBundle{Info: entry, Raw: raw, parsed: meta}, nil
 }
+
 func UnpackMetadata(entry *store.EntryInfo, raw []byte, parse bool) (*MetadataBundle, error) {
 	// parse and unpack the stored metadata
 	if entry == nil {
@@ -178,6 +179,45 @@ func UnpackMetadata(entry *store.EntryInfo, raw []byte, parse bool) (*MetadataBu
 	// return the unpacked full information (no need to validate the state or
 	// consistency against the parsed data as the data come from a trusted source)
 	return &MetadataBundle{Info: *entry, Raw: raw, parsed: meta}, nil
+}
+
+func ExtractReferences(meta *ar.Metadata) store.References {
+	var refs store.References
+	switch meta.Type {
+	case ar.TYPE_MANIFEST:
+		// collect all of the unique measurements in the manifest (initial value are identical across manifests and not relevant)
+		if meta.Sbom == nil {
+			break
+		}
+		seen := make(map[store.ReferenceHash]bool)
+		for _, component := range meta.Sbom.Components {
+			if component.Name == ar.NAME_PCR_INIT_VALUE {
+				continue
+			}
+			for _, h := range component.Hashes {
+				if h.Alg == "" || len(h.Content) == 0 {
+					continue
+				}
+				hash := NormalizeReferenceHash(h.Alg, hex.EncodeToString(h.Content))
+				if !seen[hash] {
+					seen[hash] = true
+					refs.Hashes = append(refs.Hashes, hash)
+				}
+			}
+		}
+	case ar.TYPE_IMAGE_DESCRIPTION:
+		// collect all of the unique manifests referenced by the image description
+		for _, desc := range meta.Descriptions {
+			if desc.Manifest != "" && !slices.Contains(refs.Manifests, desc.Manifest) {
+				refs.Manifests = append(refs.Manifests, desc.Manifest)
+			}
+		}
+	}
+	return refs
+}
+
+func NormalizeReferenceHash(algorithm, hash string) store.ReferenceHash {
+	return store.ReferenceHash{Algorithm: strings.ToLower(algorithm), Hash: strings.ToLower(hash)}
 }
 
 type MetadataIdentifier struct {
