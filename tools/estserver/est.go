@@ -202,7 +202,7 @@ func (s *Server) verifyTpmKey(csr *x509.CertificateRequest, att *est.CsrAttestat
 
 	// Only the EST CA issues AK certificates via credential activation
 	_, chainErr := internal.VerifyCertChain(att.Certs, s.estCaChain,
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageAny})
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageAny}, time.Now())
 	if chainErr == nil && !internal.HasUnknownExtKeyUsage(ak, internal.OidAkCertificate) {
 		chainErr = fmt.Errorf("AK certificate lacks extended key usage tcg-kp-AIKCertificate")
 	}
