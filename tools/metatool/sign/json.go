@@ -35,7 +35,7 @@ func (s jsonSerializer) sign(data []byte, signers []crypto.Signer, x5cs [][]*x50
 // verify checks that signature i of the JWS verifies with key i over data, using the
 // algorithms accepted by the attestation report verifier
 func (s jsonSerializer) verify(signed, data []byte, keys []crypto.PublicKey) error {
-	jws, err := jose.ParseSigned(string(signed), ar.JwsAlgorithms)
+	jws, err := jose.ParseSignedJSON(string(signed), ar.JwsAlgorithms)
 	if err != nil {
 		return fmt.Errorf("failed to parse JWS: %w", err)
 	}

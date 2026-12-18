@@ -50,7 +50,7 @@ func (s jsonSerializer) String() string {
 
 func (s jsonSerializer) GetPayload(raw []byte) ([]byte, error) {
 	// Extract plain payload out of base64-encoded JSON Web Signature
-	jws, err := jose.ParseSigned(string(raw), JwsAlgorithms)
+	jws, err := jose.ParseSignedJSON(string(raw), JwsAlgorithms)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse jws object: %v", err)
 	}
@@ -84,7 +84,7 @@ func (s jsonSerializer) Verify(data []byte, verifier Verifier) ([]byte, []Signat
 	log.Tracef("Verifying JWS object...")
 
 	// Parse the signed JWS object
-	jwsData, err := jose.ParseSigned(string(data), JwsAlgorithms)
+	jwsData, err := jose.ParseSignedJSON(string(data), JwsAlgorithms)
 	if err != nil {
 		result.Fail(ParseJSON, err)
 		return nil, sigs, result
