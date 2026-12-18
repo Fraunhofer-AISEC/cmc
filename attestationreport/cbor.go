@@ -20,6 +20,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/Fraunhofer-AISEC/cmc/internal"
 	"github.com/fxamacker/cbor/v2"
@@ -165,7 +166,7 @@ func (s cborSerializer) Verify(data []byte, verifier Verifier) ([]byte, []Signat
 				certChain = append(certChain, x509Cert)
 			}
 
-			x509Chains, err := internal.VerifyCertChain(certChain, roots, []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning})
+			x509Chains, err := internal.VerifyCertChain(certChain, roots, []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}, time.Now())
 			if err != nil {
 				result.Status = StatusFail
 				sigs[i].CertChainCheck.Fail(VerifyCertChain, err)

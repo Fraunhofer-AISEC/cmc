@@ -294,8 +294,10 @@ func CreateCertPool(roots []*x509.Certificate, allowSystemCerts bool) (*x509.Cer
 
 // verifyCertChain tries to verify the certificate chain certs with leaf certificate first up to
 // one of the root certificates in cas. ekus specifies the extended key usages to be enforced,
-// pass x509.ExtKeyUsageAny to skip the enforcement
-func VerifyCertChain(certs []*x509.Certificate, cas []*x509.Certificate, ekus []x509.ExtKeyUsage) ([][]*x509.Certificate, error) {
+// pass x509.ExtKeyUsageAny to skip the enforcement. currentTime is the time to validate against
+func VerifyCertChain(certs []*x509.Certificate, cas []*x509.Certificate, ekus []x509.ExtKeyUsage,
+	currentTime time.Time,
+) ([][]*x509.Certificate, error) {
 
 	if len(certs) == 0 {
 		return nil, errors.New("no certificate chain provided")
@@ -325,6 +327,7 @@ func VerifyCertChain(certs []*x509.Certificate, cas []*x509.Certificate, ekus []
 		Intermediates: intermediates,
 		Roots:         roots,
 		KeyUsages:     ekus,
+		CurrentTime:   currentTime,
 	}
 
 	chains, err := leafCert.Verify(opts)
