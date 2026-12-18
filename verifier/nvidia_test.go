@@ -16,6 +16,7 @@
 package verifier
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -951,7 +952,7 @@ func TestVerifyNvidia(t *testing.T) {
 				"MeasurementRIMCheck":       r.MeasurementRIMCheck,
 				"RIMSignatureCheck":         r.RIMSignatureCheck,
 				"DeviceRecencyCheck":        r.DeviceRecencyCheck,
-				"PolicyCheck":               r.PolicyCheck,
+				"PolicyCheck":               r.PolicyCheck.Summary,
 			} {
 				if check.Status != ar.StatusSuccess {
 					t.Errorf("%v.Status = %q, want %q: %v",
@@ -1163,10 +1164,10 @@ func TestCompareLooseVersions(t *testing.T) {
 	}
 }
 
-// TestEnforceExtraPolicyMinVersions pins the behaviour the loose comparison exists
+// TestCheckSupplementalPolicyMinVersions pins the behaviour the loose comparison exists
 // for: a device newer than the minimum must pass even when the string comparison
 // would have rejected it.
-func TestEnforceExtraPolicyMinVersions(t *testing.T) {
+func TestCheckSupplementalPolicyMinVersions(t *testing.T) {
 	ev := internal.NvidiaDeviceUnsignedEvidence{
 		UUID:                testDeviceUUID,
 		InforomEccVersion:   "6.16",
@@ -1180,21 +1181,154 @@ func TestEnforceExtraPolicyMinVersions(t *testing.T) {
 			InforomImageMinVersion: "G520.0200.00.4",
 			GspFirmwareMinVersion:  "595.9.05",
 		}
-		if err := enforceExtraPolicy(&ev, policy); err != nil {
-			t.Errorf("enforceExtraPolicy() rejected a compliant device: %v", err)
+		c, err := checkSupplementalPolicy(&ev, policy)
+		if err != nil {
+			t.Fatalf("checkSupplementalPolicy() rejected a compliant device: %v", err)
+		}
+		if c.InforomEccVersion.Status != ar.StatusSuccess {
+			t.Errorf("InforomEccVersion.Status = %q, want %q", c.InforomEccVersion.Status, ar.StatusSuccess)
 		}
 	})
 
 	t.Run("rejects a version below the minimum", func(t *testing.T) {
 		policy := &ar.NvidiaExtraSecurityPolicy{InforomEccMinVersion: "6.17"}
-		if err := enforceExtraPolicy(&ev, policy); err == nil {
-			t.Error("enforceExtraPolicy() accepted a device below the minimum version")
+		c, err := checkSupplementalPolicy(&ev, policy)
+		if err == nil {
+			t.Fatal("checkSupplementalPolicy() accepted a device below the minimum version")
+		}
+		if c.InforomEccVersion.Status != ar.StatusFail || c.InforomEccVersion.Got != "6.16" {
+			t.Errorf("InforomEccVersion = %+v, want failure with got 6.16", c.InforomEccVersion)
+		}
+	})
+
+	t.Run("records every violation", func(t *testing.T) {
+		enabled := true
+		policy := &ar.NvidiaExtraSecurityPolicy{
+			InforomEccMinVersion: "6.17",
+			RequireGspEnabled:    &enabled,
+		}
+		c, err := checkSupplementalPolicy(&ev, policy)
+		if err == nil {
+			t.Fatal("checkSupplementalPolicy() accepted a non-compliant device")
+		}
+		if c.InforomEccVersion.Status != ar.StatusFail || c.GspEnabled.Status != ar.StatusFail {
+			t.Errorf("InforomEccVersion.Status = %q, GspEnabled.Status = %q, want both %q",
+				c.InforomEccVersion.Status, c.GspEnabled.Status, ar.StatusFail)
+		}
+		if c.Summary.Status != ar.StatusFail {
+			t.Errorf("Summary.Status = %q, want %q", c.Summary.Status, ar.StatusFail)
 		}
 	})
 
 	t.Run("unset minimum does not constrain", func(t *testing.T) {
-		if err := enforceExtraPolicy(&ev, &ar.NvidiaExtraSecurityPolicy{}); err != nil {
-			t.Errorf("enforceExtraPolicy() rejected on an empty policy: %v", err)
+		c, err := checkSupplementalPolicy(&ev, &ar.NvidiaExtraSecurityPolicy{})
+		if err != nil {
+			t.Fatalf("checkSupplementalPolicy() rejected on an empty policy: %v", err)
+		}
+		if c.InforomEccVersion.Status != "" {
+			t.Errorf("InforomEccVersion.Status = %q for an unconstrained field, want empty",
+				c.InforomEccVersion.Status)
+		}
+	})
+
+	t.Run("missing supplemental evidence", func(t *testing.T) {
+		if c, err := checkSupplementalPolicy(nil, &ar.NvidiaExtraSecurityPolicy{}); c != nil || err != nil {
+			t.Errorf("checkSupplementalPolicy(nil) = %v, %v, want nil, nil", c, err)
+		}
+		policy := &ar.NvidiaExtraSecurityPolicy{RequireSupplementalEvidence: true}
+		if _, err := checkSupplementalPolicy(nil, policy); err == nil {
+			t.Error("checkSupplementalPolicy(nil) accepted missing evidence the policy requires")
+		}
+	})
+}
+
+// TestMatchMeasurements covers the per-measurement results. SPDM block indices start at 1,
+// RIM indices at 0, and every mismatch must be reported, not only the first.
+func TestMatchMeasurements(t *testing.T) {
+	digest := func(b byte) []byte { return bytes.Repeat([]byte{b}, sha512.Size384) }
+	hexOf := func(b byte) string { return hex.EncodeToString(digest(b)) }
+	block := func(index uint8, b byte) *MeasurementBlock {
+		return &MeasurementBlock{Index: index, Value: digest(b)}
+	}
+
+	rim := internal.MergeRIMs(
+		internal.RIM{Name: "driver", Pairs: []internal.HashPair{
+			{Index: 0, Hashes: []string{hexOf(1)}, Active: true},
+			{Index: 1, Hashes: []string{hexOf(2)}, Active: true},
+			{Index: 2, Hashes: []string{hexOf(3)}, Active: false},
+			{Index: nvdec0MeasurementIndex, Hashes: []string{hexOf(4)}, Active: true},
+		}},
+		internal.RIM{Name: "vbios", Pairs: []internal.HashPair{
+			{Index: 1, Hashes: []string{hexOf(5)}, Active: true},
+			{Index: 3, Hashes: []string{hexOf(6), hexOf(7)}, Active: true},
+		}},
+	)
+
+	find := func(results []ar.DigestResult, index int, typ string) *ar.DigestResult {
+		for i := range results {
+			if results[i].Index == index && results[i].Type == typ {
+				return &results[i]
+			}
+		}
+		return nil
+	}
+
+	t.Run("all match", func(t *testing.T) {
+		blocks := []*MeasurementBlock{
+			block(1, 1), block(2, 5), block(3, 9), block(4, 7), block(nvdec0MeasurementIndex+1, 8),
+		}
+		results, err := matchMeasurements(blocks, rim, false)
+		if err != nil {
+			t.Fatalf("matchMeasurements() error = %v", err)
+		}
+		if len(results) != len(blocks) {
+			t.Fatalf("got %d results, want %d", len(results), len(blocks))
+		}
+		if r := find(results, 1, ar.TYPE_DIGEST_VERIFIED); r == nil || r.Name != "vbios" {
+			t.Errorf("measurement 1 = %+v, want verified against the vbios RIM", r)
+		}
+		if r := find(results, 3, ar.TYPE_DIGEST_VERIFIED); r == nil || r.HashAlg != "SHA-384" {
+			t.Errorf("measurement 3 = %+v, want verified SHA-384", r)
+		}
+		for _, idx := range []int{2, nvdec0MeasurementIndex} {
+			if r := find(results, idx, ar.TYPE_DIGEST_MEASUREMENT); r == nil || !r.Success {
+				t.Errorf("measurement %d = %+v, want unchecked success", idx, r)
+			}
+		}
+	})
+
+	t.Run("reports every mismatch", func(t *testing.T) {
+		blocks := []*MeasurementBlock{block(1, 9), block(2, 9), block(nvdec0MeasurementIndex+1, 8)}
+		results, err := matchMeasurements(blocks, rim, true)
+		if err == nil {
+			t.Fatal("matchMeasurements() accepted mismatching measurements")
+		}
+		for _, idx := range []int{0, 1, nvdec0MeasurementIndex} {
+			if r := find(results, idx, ar.TYPE_DIGEST_MEASUREMENT); r == nil || r.Success {
+				t.Errorf("measurement %d = %+v, want failed measurement", idx, r)
+			}
+			if r := find(results, idx, ar.TYPE_DIGEST_REFERENCE_VALUE); r == nil || r.Success {
+				t.Errorf("reference value %d = %+v, want failed reference value", idx, r)
+			}
+		}
+		// Index 3 is active in the vbios RIM but has no block
+		var missing int
+		for _, r := range results {
+			if r.Index == 3 && r.Type == ar.TYPE_DIGEST_REFERENCE_VALUE && !r.Success && !r.Launched {
+				missing++
+			}
+		}
+		if missing != 2 {
+			t.Errorf("got %d missing reference values for index 3, want 2", missing)
+		}
+	})
+
+	t.Run("rejects invalid block indices", func(t *testing.T) {
+		if _, err := matchMeasurements([]*MeasurementBlock{block(0, 1)}, rim, true); err == nil {
+			t.Error("matchMeasurements() accepted block index 0")
+		}
+		if _, err := matchMeasurements([]*MeasurementBlock{block(1, 1), block(1, 1)}, rim, true); err == nil {
+			t.Error("matchMeasurements() accepted a duplicate block index")
 		}
 	})
 }
@@ -1276,9 +1410,9 @@ func TestNvidiaPolicyFromManifests(t *testing.T) {
 				if ok {
 					t.Error("VerifyNvidia() accepted evidence without pinned root CAs")
 				}
-				if !hasErrorCode(result.NvidiaResult.PolicyCheck, ar.PolicyNotPresent) {
-					t.Errorf("PolicyCheck.ErrorCodes = %v, want to contain %v",
-						result.NvidiaResult.PolicyCheck.ErrorCodes, ar.PolicyNotPresent)
+				if !hasErrorCode(result.NvidiaResult.PolicyCheck.Summary, ar.PolicyNotPresent) {
+					t.Errorf("PolicyCheck.Summary.ErrorCodes = %v, want to contain %v",
+						result.NvidiaResult.PolicyCheck.Summary.ErrorCodes, ar.PolicyNotPresent)
 				}
 				if !hasErrorCode(result.Summary, ar.PolicyNotPresent) {
 					t.Errorf("Summary.ErrorCodes = %v, want to contain %v",

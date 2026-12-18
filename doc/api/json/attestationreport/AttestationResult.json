@@ -1426,8 +1426,43 @@
       },
       "type": "object"
     },
+    "NvidiaPolicyCheck": {
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/Result"
+        },
+        "architecture": {
+          "$ref": "#/$defs/Result"
+        },
+        "uuid": {
+          "$ref": "#/$defs/Result"
+        },
+        "driverVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "vbiosVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "supplemental": {
+          "$ref": "#/$defs/NvidiaSupplementalCheck"
+        }
+      },
+      "type": "object"
+    },
     "NvidiaResult": {
       "properties": {
+        "architecture": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "driverVersion": {
+          "type": "string"
+        },
+        "vbiosVersion": {
+          "type": "string"
+        },
         "signatureCheck": {
           "$ref": "#/$defs/Result"
         },
@@ -1444,6 +1479,56 @@
           "$ref": "#/$defs/Result"
         },
         "policyCheck": {
+          "$ref": "#/$defs/NvidiaPolicyCheck"
+        },
+        "measurementMatch": {
+          "items": {
+            "$ref": "#/$defs/DigestResult"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "NvidiaSupplementalCheck": {
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/Result"
+        },
+        "uuid": {
+          "$ref": "#/$defs/Result"
+        },
+        "inforomOemVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "inforomEccVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "inforomPowerVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "inforomImageVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "inforomConfigChecksum": {
+          "$ref": "#/$defs/Result"
+        },
+        "inforomValid": {
+          "$ref": "#/$defs/Result"
+        },
+        "gspFirmwareVersion": {
+          "$ref": "#/$defs/Result"
+        },
+        "gspEnabled": {
+          "$ref": "#/$defs/Result"
+        },
+        "gspDefault": {
+          "$ref": "#/$defs/Result"
+        },
+        "migCurrentMode": {
+          "$ref": "#/$defs/Result"
+        },
+        "migPendingMode": {
           "$ref": "#/$defs/Result"
         }
       },
