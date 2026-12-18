@@ -19,8 +19,8 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
@@ -70,8 +70,7 @@ func VerifySw(
 		result.Signature = sigs[0]
 	}
 	if sigResult.Status != ar.StatusSuccess {
-		log.Warnf("Failed to verify sw evidence")
-		result.Summary.Fail(ar.VerifyEvidence)
+		result.Summary.Fail(ar.VerifyEvidence, errors.New("invalid SW evidence signature"))
 		return result
 	}
 	log.Debug("Successfully verified SW measurement signature")
@@ -80,8 +79,7 @@ func VerifySw(
 	swEvidence := new(ar.SwEvidence)
 	err = s.Unmarshal(payload, swEvidence)
 	if err != nil {
-		log.Warnf("Failed to unmarshal sw swEvidence")
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, fmt.Errorf("failed to unmarshal SW evidence: %w", err))
 		return result
 	}
 
@@ -105,12 +103,11 @@ func VerifySw(
 					// Calculate the measurement template hash
 					templateHash, validateOk, err := ValidateTemplateHash(s, &ref, event.CtrData)
 					if err != nil {
-						log.Errorf("Internal error: calculate template hash: %v", err)
-						result.Summary.Fail(ar.Internal)
+						result.Summary.Fail(ar.Internal, fmt.Errorf("calculate template hash: %w", err))
 						continue
 					}
 					if !validateOk {
-						log.Warnf("Rootfs matches but config validation failed. Continue search")
+						log.Tracef("Rootfs matches but config validation failed. Continue search")
 						continue
 					}
 					if bytes.Equal(event.GetHash(crypto.SHA256), templateHash) {
@@ -143,13 +140,12 @@ func VerifySw(
 			}
 		}
 	}
-	log.Debugf("Finished validating reference values")
 
 	// Check that every measurement is reflected by a reference value
 	log.Debugf("Validating %v artifact(s)..", len(collateral.Artifacts))
 	aggregatedHash := make([]byte, 32)
 	for _, swm := range collateral.Artifacts {
-		log.Debugf("Validating %v measurement(s)..", len(swm.Events))
+		log.Debugf("Validating %v measurement(s)", len(swm.Events))
 		for _, event := range swm.Events {
 			found := false
 			for _, ref := range refComponents {
@@ -160,8 +156,7 @@ func VerifySw(
 					// Calculate the measurement template hash
 					templateHash, validateOk, err := ValidateTemplateHash(s, &ref, event.CtrData)
 					if err != nil {
-						log.Errorf("Internal error: validate template hash: %v", err)
-						result.Summary.Fail(ar.Internal)
+						result.Summary.Fail(ar.Internal, fmt.Errorf("validate template hash: %w", err))
 						ok = false
 						continue
 					}
@@ -171,7 +166,7 @@ func VerifySw(
 					}
 
 					if !bytes.Equal(event.GetHash(crypto.SHA256), templateHash) {
-						log.Warnf("measured template hash (%x) does not match reference hash (%x)",
+						log.Tracef("Measured template hash (%x) does not match reference hash (%x). Continue search",
 							event.GetHash(crypto.SHA256), templateHash)
 						continue
 					}
@@ -209,26 +204,23 @@ func VerifySw(
 					HashAlg:    crypto.SHA256.String(),
 				}
 				result.Artifacts = append(result.Artifacts, r)
-				log.Warnf("no SW reference value found for SW measurement: %v", hex.EncodeToString(event.GetHash(crypto.SHA256)))
+				log.Warnf("No SW reference value found for SW measurement %v: %x", event.Name,
+					event.GetHash(crypto.SHA256))
 				ok = false
 			}
 		}
 	}
-	log.Debugf("Finished validating artifacts")
 
 	// Verify recalculated aggregated hash against swEvidence hash
 	if !bytes.Equal(aggregatedHash, swEvidence.Sha256) {
-		log.Warnf("Aggregated hash does not match evidence hash (%v vs %v)",
-			hex.EncodeToString(aggregatedHash), hex.EncodeToString(swEvidence.Sha256))
 		ok = false
-		result.Summary.Fail(ar.VerifyAggregatedSwHash)
+		result.Summary.Fail(ar.VerifyAggregatedSwHash, fmt.Errorf(
+			"aggregated hash does not match evidence hash (%x vs %x)", aggregatedHash, swEvidence.Sha256))
 	} else {
 		log.Debugf("Aggregated SW measurement hash matches evidence hash")
 	}
 
 	result.Summary.Status = result.Summary.Status.Worse(ar.StatusFromBool(ok))
-
-	log.Debugf("Finished verifying SW measurements. Success: %v", ok)
 
 	return result
 }
@@ -268,7 +260,7 @@ func ValidateTemplateHash(s ar.Serializer, ref *ar.Component, measured *ar.CtrDa
 		}
 		err = ValidateConfig(refConvSpec, measConvSpec, rules)
 		if err != nil {
-			log.Warnf("Failed to validate OCI config: %v", err)
+			log.Debugf("Failed to validate OCI config: %v", err)
 			return nil, false, nil
 		}
 

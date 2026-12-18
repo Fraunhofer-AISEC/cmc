@@ -77,7 +77,7 @@ func (a LibApi) verify(c *Config) error {
 	}
 
 	// Verify the attestation report
-	log.Debug("Verifier: verifying attestation report")
+	log.Debug("Verifying attestation report")
 	resp := verifier.Verify(report, nonce, verifier.VerifyOptions{
 		Policies:        c.policies,
 		PolicyEngine:    c.cmc.PolicyEngineSelect,

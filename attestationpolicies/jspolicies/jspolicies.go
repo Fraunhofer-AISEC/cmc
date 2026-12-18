@@ -73,21 +73,20 @@ func (p *JsPolicyEngine) Validate(result *ar.AttestationResult, policies []byte,
 	// Run javascript validation
 	val, err := vm.Run(policies)
 	if err != nil {
-		log.Errorf("Failed run policy validation: %v", err)
+		log.Warnf("Failed to run policy validation: %v", err)
 		return false
 	}
 
 	// Results can be boolean: In this case, the input result is not modified, but
 	// just checked against the policies
 	if val.IsBoolean() {
-		log.Debug("Received boolean policy validation")
 		ok, err := val.ToBoolean()
 		if err != nil {
-			log.Errorf("failed convert policy validation result to bool: %v", err)
+			log.Warnf("Failed to convert policy validation result to bool: %v", err)
 			return false
 		}
 
-		log.Debugf("Policy Validation: %v", ok)
+		log.Debugf("Policy validation returned %v", ok)
 
 		return ok
 	}
@@ -99,25 +98,25 @@ func (p *JsPolicyEngine) Validate(result *ar.AttestationResult, policies []byte,
 	if val.IsString() {
 		// Overwriting results must explicitly be configured
 		if policyOverwrite {
-			log.Debug("Received attestation result policy validation")
+			log.Debug("Policy validation returned modified attestation result")
 			r, err := val.ToString()
 			if err != nil {
-				log.Errorf("Failed convert policy validation result to bool: %v", err)
+				log.Warnf("Failed to convert policy validation result to string: %v", err)
 				return false
 			}
 			err = json.Unmarshal([]byte(r), result)
 			if err != nil {
-				log.Errorf("Failed to unmarshal policy validation to attestation result: %v", err)
+				log.Warnf("Failed to unmarshal policy validation to attestation result: %v", err)
 				return false
 			}
 			return true
 		} else {
-			log.Debug("Policy overwrite is not configured. Only boolean return allowed")
+			log.Warn("Policy returned a modified attestation result, but policy overwrite is not configured. Only boolean return allowed")
 			return false
 		}
 	}
 
-	log.Debugf("Failed to convert policy validation result: unsupported type")
+	log.Warnf("Failed to convert policy validation result: unsupported type %v", val.Class())
 
 	return false
 }

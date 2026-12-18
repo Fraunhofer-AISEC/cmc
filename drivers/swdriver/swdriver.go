@@ -140,8 +140,6 @@ func (sw *Sw) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 
 func (sw *Sw) GetCollateral() ([]ar.Collateral, error) {
 
-	log.Debug("Collecting SW collateral")
-
 	if !sw.ctr {
 		return nil, errors.New("sw driver specified but use containers equals false")
 	}
@@ -164,6 +162,7 @@ func (sw *Sw) GetCollateral() ([]ar.Collateral, error) {
 			return nil, fmt.Errorf("failed to unmarshal measurement list: %w", err)
 		}
 		artifacts = append(artifacts, eventlog)
+		log.Debugf("Adding %v container events", len(eventlog.Events))
 
 		// Calculate the aggregated evidence hash through extending all container measurements
 		for _, ml := range eventlog.Events {
@@ -173,7 +172,7 @@ func (sw *Sw) GetCollateral() ([]ar.Collateral, error) {
 		}
 
 	} else if errors.Is(err, os.ErrNotExist) {
-		log.Trace("No container measurements to read")
+		log.Debug("No container measurements to read")
 	} else {
 		return nil, fmt.Errorf("failed to check container measurement file: %w", err)
 	}
@@ -226,17 +225,17 @@ func (sw *Sw) UpdateCerts() error {
 func provisioningRequired(p string) bool {
 	// Stateless operation always requires provisioning
 	if p == "" {
-		log.Info("SW Provisioning REQUIRED")
+		log.Debug("SW Provisioning REQUIRED (no storage path)")
 		return true
 	}
 
 	// If any of the required files is not present, we need to provision
 	if _, err := os.Stat(path.Join(p, akFile)); err != nil {
-		log.Info("SW Provisioning REQUIRED")
+		log.Debug("SW Provisioning REQUIRED (no AK)")
 		return true
 	}
 
-	log.Info("SW Provisioning NOT REQUIRED")
+	log.Debug("SW Provisioning NOT REQUIRED")
 
 	return false
 }

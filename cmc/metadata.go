@@ -323,10 +323,10 @@ func filterMetadata(inlist [][]byte) ([][]byte, error) {
 						}
 						if newer {
 							// Replace item with more recent item
-							log.Tracef("Replacing %v: %v with %v:%v", out.Name, out.Version, in.Name, in.Version)
+							log.Debugf("Replacing %v: %v with %v:%v", out.Name, out.Version, in.Name, in.Version)
 							outlist[i] = elem
 						} else {
-							log.Tracef("Discarding %v: %v", in.Name, in.Version)
+							log.Debugf("Discarding %v: %v", in.Name, in.Version)
 						}
 						done = true
 						break
@@ -340,10 +340,10 @@ func filterMetadata(inlist [][]byte) ([][]byte, error) {
 					}
 					if newer {
 						// Replace item with more recent item
-						log.Tracef("Replacing %v: %v with %v:%v", out.Name, out.Version, in.Name, in.Version)
+						log.Debugf("Replacing %v: %v with %v:%v", out.Name, out.Version, in.Name, in.Version)
 						outlist[i] = elem
 					} else {
-						log.Tracef("Discarding %v: %v", in.Name, in.Version)
+						log.Debugf("Discarding %v: %v", in.Name, in.Version)
 					}
 					done = true
 					break

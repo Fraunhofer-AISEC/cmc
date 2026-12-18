@@ -20,6 +20,7 @@ import (
 	"crypto"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -108,13 +109,11 @@ func VerifyTdx(
 	}
 
 	if len(refComponents) == 0 {
-		log.Warnf("Could not find TDX reference values")
-		result.Summary.Fail(ar.RefValNotPresent)
+		result.Summary.Fail(ar.RefValNotPresent, errors.New("no TDX reference values present"))
 		return result
 	}
 	if policy == nil {
-		log.Warnf("no TDX policy present")
-		result.Summary.Fail(ar.PolicyNotPresent)
+		result.Summary.Fail(ar.PolicyNotPresent, errors.New("no TDX policy present"))
 		return result
 	}
 
@@ -125,14 +124,12 @@ func VerifyTdx(
 		if artifact.Type == ar.TYPE_TDX_COLLATERAL {
 			intelCollateralRaw = artifact.Events[0].IntelCollateral
 			if intelCollateralRaw == nil {
-				log.Warnf("Could not find TDX collateral")
-				result.Summary.Fail(ar.CollateralNotPresent)
+				result.Summary.Fail(ar.CollateralNotPresent, errors.New("no TDX collateral present"))
 				return result
 			}
 			intelCollateral, err = ParseCollateral(intelCollateralRaw)
 			if err != nil {
-				log.Warnf("Could not parse TDX collateral artifact: %v", err)
-				result.Summary.Fail(ar.ParseCollateral)
+				result.Summary.Fail(ar.ParseCollateral, err)
 				return result
 			}
 		}
@@ -141,8 +138,7 @@ func VerifyTdx(
 	// Currently only support for report version 4
 	tdxQuote, err := DecodeTdxReportV4(evidence.Data)
 	if err != nil {
-		log.Warnf("Failed to decode TDX report: %v", err)
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, err)
 		return result
 	}
 
@@ -157,7 +153,7 @@ func VerifyTdx(
 	// Extract certificate chain from quote
 	var quoteCerts SgxCertificates = tdxQuote.QuoteSignatureData.QECertificationData.QEReportCertificationData.PCKCertChain
 	if quoteCerts.RootCACert == nil || quoteCerts.IntermediateCert == nil || quoteCerts.PCKCert == nil {
-		result.Summary.Fail(ar.VerifyCertChain)
+		result.Summary.Fail(ar.VerifyCertChain, errors.New("quote does not contain complete PCK certificate chain"))
 		return result
 	}
 
@@ -171,8 +167,8 @@ func VerifyTdx(
 	// Parse and verify PCK certificate extensions
 	sgxExtensions, err := ParseSGXExtensions(quoteCerts.PCKCert.Extensions[SGX_EXTENSION_INDEX].Value[4:]) // skip the first value (not relevant)
 	if err != nil {
-		log.Warnf("failed to parse SGX Extensions from PCK Certificate: %v", err)
-		result.Summary.Fail(ar.ParseCert)
+		result.Summary.Fail(ar.ParseCert,
+			fmt.Errorf("failed to parse SGX extensions from PCK certificate: %w", err))
 		return result
 	}
 
@@ -183,7 +179,6 @@ func VerifyTdx(
 		sgxExtensions, tdxQuote.QuoteBody.TeeTcbSvn, ar.TDX_QUOTE_TYPE,
 		policy.AcceptedTcbStatuses)
 	if result.TdxResult.TcbInfoCheck.Summary.Status != ar.StatusSuccess {
-		log.Warnf("Failed to validate TCB info")
 		result.Summary.Fail(ar.VerifyTcbInfo)
 	}
 
@@ -211,27 +206,29 @@ func VerifyTdx(
 	mrResults, detailedResults, errCode, ok := verifyTdxMrs(&tdxQuote.QuoteBody,
 		collateral.Artifacts, refComponents)
 	if errCode != ar.NotSpecified || !ok {
-		result.Summary.Fail(errCode)
+		result.Summary.Fail(errCode, errors.New("TDX measurement registers do not match reference values"))
 	}
 	result.TdxResult.MrMatch = mrResults
 	result.Artifacts = append(result.Artifacts, detailedResults...)
 
 	tdIdResults, okTdId := verifyTdxTdId(&tdxQuote.QuoteBody, &policy.TdId, &intelCollateral.TcbInfo)
 	if !okTdId {
-		log.Warnf("Failed to verify TDX TD ID")
 		result.Summary.Status = ar.StatusFail
 	}
 	result.Artifacts = append(result.Artifacts, tdIdResults...)
 
 	result.TdxResult.XfamCheck = verifyTdxXfam(tdxQuote.QuoteBody.XFAM[:], policy.Xfam, policy.XfamIgnoreMask)
 	if result.TdxResult.XfamCheck.Status != ar.StatusSuccess {
-		log.Warnf("TDX XFAM check failed")
+		log.Warnf("TDX XFAM check failed: expected one of %v, got %v (%v)",
+			result.TdxResult.XfamCheck.ExpectedOneOf, result.TdxResult.XfamCheck.Got,
+			result.TdxResult.XfamCheck.Details)
 	}
 	result.Summary.Status = result.Summary.Status.Worse(result.TdxResult.XfamCheck.Status)
 
 	result.TdxResult.SeamAttributesCheck = verifyTdxSeamAttributes(tdxQuote.QuoteBody.SeamAttributes[:])
 	if result.TdxResult.SeamAttributesCheck.Status != ar.StatusSuccess {
-		log.Warnf("TDX SEAM attributes check failed")
+		log.Warnf("TDX SEAM attributes check failed: expected %v, got %v",
+			result.TdxResult.SeamAttributesCheck.Expected, result.TdxResult.SeamAttributesCheck.Got)
 	}
 	result.Summary.Status = result.Summary.Status.Worse(result.TdxResult.SeamAttributesCheck.Status)
 
@@ -239,19 +236,12 @@ func VerifyTdx(
 	var okTdAttr bool
 	result.TdxResult.TdAttributesCheck, okTdAttr = verifyTdxTdAttributes(tdxQuote.QuoteBody.TdAttributes, &policy.TdAttributes)
 	if !okTdAttr {
-		log.Warnf("TDX TD Attributes check failed")
 		result.Summary.Status = ar.StatusFail
 	}
 
 	// Check version
 	result.TdxResult.VersionMatch = verifyQuoteVersion(tdxQuote.QuoteHeader.Version, policy.QuoteVersion)
 	result.Summary.Status = result.Summary.Status.Worse(result.TdxResult.VersionMatch.Status)
-
-	if result.Summary.Status == ar.StatusSuccess {
-		log.Debug("Successfully verified TDX measurements")
-	} else {
-		log.Warn("Failed to verify TDX measurements")
-	}
 
 	return result
 }
@@ -635,7 +625,7 @@ func verifyTdxMrs(body *TdxReportBody, artifacts []ar.Artifact, refvals []ar.Com
 				}
 				detailedResults = append(detailedResults, r)
 				success = false
-				log.Tracef("Failed to verify reference value %v: %v = %v",
+				log.Warnf("Failed to find %v reference value %v in eventlog: %v",
 					internal.IndexToMr(idx), refval.Name,
 					hex.EncodeToString(refval.GetHash(crypto.SHA384)))
 			}
@@ -644,8 +634,6 @@ func verifyTdxMrs(body *TdxReportBody, artifacts []ar.Artifact, refvals []ar.Com
 
 	if success {
 		log.Debug("Successfully verified TDX measurement registers")
-	} else {
-		log.Warn("Failed to verify TDX measurement registers")
 	}
 
 	return mrResults, detailedResults, ar.NotSpecified, success
@@ -665,7 +653,7 @@ func replayCcel(idx int, artifacts []ar.Artifact, refs []ar.Component,
 		if artifact.Type != ar.TYPE_CC_EVENTLOG || artifact.Index != idx {
 			continue
 		}
-		log.Debugf("Verifying %v %v eventlog events", len(artifact.Events),
+		log.Tracef("Verifying %v %v eventlog events", len(artifact.Events),
 			internal.IndexToMr(idx))
 		for _, event := range artifact.Events {
 			eventHash := event.GetHash(crypto.SHA384)
@@ -814,6 +802,14 @@ func verifyTdxTdId(report *TdxReportBody, refTdId *ar.TDId, tcbInfo *pcs.TdxTcbI
 		})
 	}
 
+	// Each failed reference value is directly followed by the measurement it was compared with
+	for i := 1; i < len(results); i++ {
+		if results[i].Type == ar.TYPE_DIGEST_MEASUREMENT {
+			log.Warnf("TDX TD ID %v mismatch: expected %x, got %x", results[i].Name,
+				results[i-1].Digest, results[i].Digest)
+		}
+	}
+
 	return results, tdIdSuccess
 }
 
@@ -912,17 +908,10 @@ func verifyTdxTdAttributes(measuredAttributes [8]byte, refTdAttributes *ar.TDAtt
 		result.Pks.Success &&
 		result.Kl.Success
 
-	log.Tracef("TDX Attribute 'Debug' reference: %v, measurement: %v",
-		refTdAttributes.Debug, measuredAttributes[0] > 0)
-
-	log.Tracef("TDX Attribute 'EPT violation conversion disabled' reference: %v, measurement: %v",
-		refTdAttributes.SeptVEDisable, getBit(measuredAttributes[:], 28))
-
-	log.Tracef("TDX Attribute 'Protection Kes (PKS) Enabled' reference: %v, measurement: %v",
-		refTdAttributes.Pks, getBit(measuredAttributes[:], 30))
-
-	log.Tracef("TDX Attribute 'Key Locker (KL) Enabled' reference: %v, measurement: %v",
-		refTdAttributes.Kl, getBit(measuredAttributes[:], 31))
+	result.Debug.PrintErr("TDX TD attribute 'Debug'")
+	result.SeptVEDisable.PrintErr("TDX TD attribute 'EPT violation conversion disabled'")
+	result.Pks.PrintErr("TDX TD attribute 'Protection Keys (PKS) Enabled'")
+	result.Kl.PrintErr("TDX TD attribute 'Key Locker (KL) Enabled'")
 
 	return result, ok
 }

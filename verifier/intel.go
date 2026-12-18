@@ -435,16 +435,15 @@ func VerifyIntelQuoteSignature(reportRaw []byte, quoteSignature any,
 
 	// Check signature type and size
 	if quoteType != ar.SGX_QUOTE_TYPE && quoteType != ar.TDX_QUOTE_TYPE {
-		log.Warnf("Quote type not supported %v", quoteType)
-		result.SignCheck.Fail(ar.EvidenceType)
+		result.SignCheck.Fail(ar.EvidenceType, fmt.Errorf("quote type %v not supported", quoteType))
 		return result, false
 	}
 	log.Tracef("Quote type is 0x%x", quoteType)
 
 	// For now only ECDSA_P_256 support
 	if quoteSignatureType != ECDSA_P_256 {
-		log.Warnf("Signature Algorithm %v not supported", quoteSignatureType)
-		result.SignCheck.Fail(ar.UnsupportedAlgorithm)
+		result.SignCheck.Fail(ar.UnsupportedAlgorithm,
+			fmt.Errorf("signature algorithm %v not supported", quoteSignatureType))
 		return result, false
 	}
 	log.Tracef("Quote signature type is ECDSA P-256")
@@ -468,8 +467,7 @@ func VerifyIntelQuoteSignature(reportRaw []byte, quoteSignature any,
 	}
 
 	if len(ak_pub) == 0 {
-		log.Warnf("Failed to extract ECDSA public key from certificate")
-		result.SignCheck.Fail(ar.ExtractPubKey)
+		result.SignCheck.Fail(ar.ExtractPubKey, errors.New("failed to extract ECDSA attestation key"))
 		return result, false
 	}
 
@@ -477,16 +475,14 @@ func VerifyIntelQuoteSignature(reportRaw []byte, quoteSignature any,
 	uncompressed := append([]byte{0x04}, ak_pub[:]...)
 	ecdsa_ak_pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), uncompressed)
 	if err != nil {
-		log.Warnf("Failed to parse ECDSA attestation key: %v", err)
-		result.SignCheck.Fail(ar.ExtractPubKey)
+		result.SignCheck.Fail(ar.ExtractPubKey, fmt.Errorf("failed to parse ECDSA attestation key: %w", err))
 		return result, false
 	}
 
 	// Verify ECDSA Signature represented by r and s
 	ok := ecdsa.Verify(ecdsa_ak_pub, digest[:], r, s)
 	if !ok {
-		log.Warnf("Failed to verify quote signature")
-		result.SignCheck.Fail(ar.VerifySignature)
+		result.SignCheck.Fail(ar.VerifySignature, errors.New("invalid quote signature"))
 		return result, false
 	}
 	log.Debug("Successfully verified quote signature")
@@ -511,16 +507,14 @@ func VerifyIntelQuoteSignature(reportRaw []byte, quoteSignature any,
 	// Extract the PCK public key from the PCK certificate
 	pckPub, ok := certs.PCKCert.PublicKey.(*ecdsa.PublicKey)
 	if !ok {
-		log.Warnf("Failed to extract PCK public key from certificate")
-		result.SignCheck.Fail(ar.ExtractPubKey)
+		result.SignCheck.Fail(ar.ExtractPubKey, errors.New("failed to extract PCK public key from certificate"))
 		return result, false
 	}
 
 	// Verify the ECDSA QEReportSignature
 	ok = ecdsa.Verify(pckPub, digest[:], r, s)
 	if !ok {
-		log.Warnf("Failed to verify QE report signature")
-		result.SignCheck.Fail(ar.VerifySignature)
+		result.SignCheck.Fail(ar.VerifySignature, errors.New("invalid QE report signature"))
 		return result, false
 	}
 
@@ -531,15 +525,15 @@ func VerifyIntelQuoteSignature(reportRaw []byte, quoteSignature any,
 	reportDataRef := append(hash_ref[:], make([]byte, 32)...)
 
 	if !bytes.Equal(reportData[:], reportDataRef[:]) {
-		log.Warnf("invalid SHA256(ECDSA Attestation Key || QE Authentication Data) || 32*0x00) in QEReport.ReportData. expected: %v, got: %v\n", reportDataRef, reportData)
-		result.CertChainCheck.Fail(ar.VerifyCertChain)
+		result.CertChainCheck.Fail(ar.VerifyCertChain, fmt.Errorf(
+			"invalid SHA256(ECDSA Attestation Key || QE Authentication Data) || 32*0x00) in QEReport.ReportData: expected %x, got %x",
+			reportDataRef, reportData))
 		return result, false
 	}
 
 	// Parse and verify the entire PCK certificate chain
 	x509Chains, code := VerifyPckCertChain(certs, pckCrl, rootCrl)
 	if code != ar.NotSpecified {
-		log.Warnf("Failed to verify certificate chain: %v", err)
 		result.CertChainCheck.Fail(code)
 		return result, false
 	}
@@ -574,7 +568,7 @@ func verifyCollateralElem(elem []byte, signature string, cn, tbsJsonKey string, 
 		log.Warnf("Failed to collateral issuer certificate chain: %v", err)
 		return ar.VerifyCertChain
 	}
-	log.Debugf("Successfully verified collateral issuer certificate chain")
+	log.Tracef("Successfully verified %v issuer certificate chain", tbsJsonKey)
 
 	tbs, err := extractTbsArea(elem, tbsJsonKey)
 	if err != nil {
@@ -590,7 +584,7 @@ func verifyCollateralElem(elem []byte, signature string, cn, tbsJsonKey string, 
 		return ar.Parse
 	}
 
-	log.Debugf("Extracting %v public key", cert.PublicKeyAlgorithm.String())
+	log.Tracef("Extracting %v public key", cert.PublicKeyAlgorithm.String())
 	pubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
 	if !ok {
 		log.Warnf("failed to extract public key from certificate")
@@ -606,10 +600,10 @@ func verifyCollateralElem(elem []byte, signature string, cn, tbsJsonKey string, 
 	// Verify signature
 	ok = ecdsa.Verify(pubKey, digest[:], r, s)
 	if !ok {
-		log.Warnf("failed to verify ECDSA TCB Info signature")
+		log.Warnf("Failed to verify %v ECDSA signature", tbsJsonKey)
 		return ar.VerifySignature
 	}
-	log.Tracef("Successfully verified %q ECDSA signature", tbsJsonKey)
+	log.Debugf("Successfully verified %v signature", tbsJsonKey)
 
 	return ar.NotSpecified
 }
@@ -642,13 +636,11 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 	result := ar.TcbInfoResult{}
 
 	if tcbInfo == nil {
-		log.Warnf("internal error: tcb info is nil")
-		result.Summary.Fail(ar.Internal)
+		result.Summary.Fail(ar.Internal, errors.New("internal error: TCB info is nil"))
 		return result
 	}
 	if signingCert == nil {
-		log.Warnf("internal error: tcb key cert is nil")
-		result.Summary.Fail(ar.Internal)
+		result.Summary.Fail(ar.Internal, errors.New("internal error: TCB key certificate is nil"))
 		return result
 	}
 
@@ -674,22 +666,21 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 
 	// Verify expiration
 	if now().After(tcbInfo.TcbInfo.NextUpdate) {
-		log.Warnf("TCB info has expired since: %v", tcbInfo.TcbInfo.NextUpdate)
-		result.Summary.Fail(ar.TcbInfoExpired)
+		result.Summary.Fail(ar.TcbInfoExpired, fmt.Errorf("TCB info has expired since %v",
+			tcbInfo.TcbInfo.NextUpdate))
 		return result
 	}
 	log.Tracef("Successfully verified expiration status (next update due: %v)", tcbInfo.TcbInfo.NextUpdate)
 
 	tcbInfoFmspc, err := hex.DecodeString(tcbInfo.TcbInfo.Fmspc)
 	if err != nil {
-		log.Warnf("failed to deode TCB info FMSPC: %v", err)
-		result.Summary.Fail(ar.Parse)
+		result.Summary.Fail(ar.Parse, fmt.Errorf("failed to decode TCB info FMSPC: %w", err))
 		return result
 	}
 	if !bytes.Equal(tcbInfoFmspc, sgxExtensions.Fmspc.Value) {
-		log.Warnf("FMSPC value from TCB info (%v) and FMSPC value from SGX Extensions in PCK Cert (%v) do not match",
-			tcbInfo.TcbInfo.Fmspc, hex.EncodeToString(sgxExtensions.Fmspc.Value))
-		result.Summary.Fail(ar.SgxFmpcMismatch)
+		result.Summary.Fail(ar.SgxFmpcMismatch, fmt.Errorf(
+			"FMSPC value from TCB info (%v) and FMSPC value from SGX extensions in PCK cert (%v) do not match",
+			tcbInfo.TcbInfo.Fmspc, hex.EncodeToString(sgxExtensions.Fmspc.Value)))
 		return result
 
 	}
@@ -697,15 +688,14 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 
 	tcbInfoPceId, err := hex.DecodeString(tcbInfo.TcbInfo.PceID)
 	if err != nil {
-		log.Warnf("failed to deode TCB info PCE ID: %v", err)
-		result.Summary.Fail(ar.Parse)
+		result.Summary.Fail(ar.Parse, fmt.Errorf("failed to decode TCB info PCE ID: %w", err))
 		return result
 	}
 
 	if !bytes.Equal(tcbInfoPceId, sgxExtensions.PceId.Value) {
-		log.Warnf("PCEID value from TcbInfo (%v) and PCEID value from SGX Extensions in PCK Cert (%v) do not match",
-			tcbInfo.TcbInfo.PceID, sgxExtensions.PceId.Value)
-		result.Summary.Fail(ar.SgxPceidMismatch)
+		result.Summary.Fail(ar.SgxPceidMismatch, fmt.Errorf(
+			"PCE ID value from TCB info (%v) and PCE ID value from SGX extensions in PCK cert (%x) do not match",
+			tcbInfo.TcbInfo.PceID, sgxExtensions.PceId.Value))
 		return result
 	}
 	log.Tracef("Successfully verified TCB info PCE ID (%v)", tcbInfo.TcbInfo.PceID)
@@ -722,10 +712,10 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 		// Compare SGX TCB Comp SVNs from PCK Certificate with TCB Level
 		sgxCompResult, ok := compareSgxTcbCompSvns(sgxExtensions, tcbLevel.Tcb.SgxTcbcomponents)
 		if !ok {
-			log.Warnf("\tComparison against current SGX TCB Info (component levels) not successful")
+			log.Tracef("\tComparison against SGX TCB component levels not successful")
 			tcbLevelIteration = false
 		} else {
-			log.Debugf("\tSuccessfully verified SGX TCB component SVNs")
+			log.Tracef("\tSuccessfully verified SGX TCB component SVNs")
 		}
 
 		// Compare PCESVN value
@@ -735,12 +725,11 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 			Got:      fmt.Sprintf("%v", sgxExtensions.Tcb.Value.PceSvn.Value),
 		}
 		if sgxExtensions.Tcb.Value.PceSvn.Value < int(tcbLevel.Tcb.Pcesvn) {
-			log.Warnf("\tPCK cert PCE SVN (%v) lower then expected TCB INFO PCE SVN (%v)",
+			log.Tracef("\tPCK cert PCE SVN (%v) lower than TCB info PCE SVN (%v)",
 				sgxExtensions.Tcb.Value.PceSvn.Value, tcbLevel.Tcb.Pcesvn)
-			log.Warnf("\tComparison against current TCB Info (PCE SVN) not successful")
 			tcbLevelIteration = false
 		} else {
-			log.Debugf("\tSuccessfully verified PCE SVN")
+			log.Tracef("\tSuccessfully verified PCE SVN")
 			pceSvnResult.Status = ar.StatusSuccess
 		}
 
@@ -750,10 +739,10 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 		if quoteType == ar.TDX_QUOTE_TYPE {
 			tdxCompResult, ok = compareTeeTcbSvns(teeTcbSvn, tcbLevel.Tcb.TdxTcbcomponents)
 			if !ok {
-				log.Warnf("\tComparison against current TDX TCB Info (component levels) not successful")
+				log.Tracef("\tComparison against TDX TCB component levels not successful")
 				tcbLevelIteration = false
 			} else {
-				log.Debugf("\tSuccessfully verified Quote TEE TCB component SVNs")
+				log.Tracef("\tSuccessfully verified quote TEE TCB component SVNs")
 			}
 		}
 
@@ -771,14 +760,16 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 		}
 
 		if tcbLevelIteration {
+			log.Debugf("Matched TCB level date %v, status %v", tcbLevel.TcbDate, tcbLevel.TcbStatus)
 			tcbLevelCheck = true
 			break
-		} else {
-			log.Warnf("Failed to verify against TCB level date %v", tcbLevel.TcbDate)
 		}
+		log.Tracef("Failed to verify against TCB level date %v", tcbLevel.TcbDate)
 	}
 	if !tcbLevelCheck {
-		result.Summary.Fail(ar.TcbLevelUnsupported)
+		result.Summary.Fail(ar.TcbLevelUnsupported, fmt.Errorf(
+			"no matching TCB level with accepted status (accepted: %v) among %v TCB levels",
+			acceptedTcbStatuses, len(tcbInfo.TcbInfo.TcbLevels)))
 		return result
 	}
 
@@ -1114,81 +1105,39 @@ func verifyRootCas(quoteCerts *SgxCertificates, collateral *IntelCollateral, fin
 		refFingerprints = append(refFingerprints, fp)
 	}
 
-	log.Debugf("Verify root CAs against %v trusted fingerprints", len(refFingerprints))
+	log.Tracef("Verify root CAs against %v trusted fingerprints", len(refFingerprints))
 
-	// Verify that the quote CA fingerprint matches a reference CA fingerprint
-	pckCaFingerprint := sha256.Sum256(quoteCerts.RootCACert.Raw)
-	fpMatch := false
-	for _, refFingerprint := range refFingerprints {
-		if !bytes.Equal(refFingerprint, pckCaFingerprint[:]) {
-			log.Warnf("PCK CA fingerprint %q does not match reference CA fingerprint %q",
-				hex.EncodeToString(pckCaFingerprint[:]), hex.EncodeToString(refFingerprint))
-			continue
-		} else {
-			log.Debugf("Found Matching PCK CA fingerprint %q", hex.EncodeToString(refFingerprint))
-			fpMatch = true
+	for _, ca := range []struct {
+		name string
+		cert *x509.Certificate
+	}{
+		{"PCK CA", quoteCerts.RootCACert},
+		{"TCB info CA", collateral.TcbInfoRootCert},
+		{"QE identity CA", collateral.QeIdentityRootCert},
+		{"PCK CRL CA", collateral.PckCrlRootCert},
+	} {
+		if !matchFingerprint(ca.name, ca.cert, refFingerprints) {
+			return ar.CaFingerprint
 		}
 	}
-	if !fpMatch {
-		log.Warnf("Failed to find matching fingerprint for PCK CA")
-		return ar.CaFingerprint
-	}
-
-	// Verify that the TCB info root cert matches a reference CA fingerprint
-	tcbInfoCaFingerprint := sha256.Sum256(collateral.TcbInfoRootCert.Raw)
-	fpMatch = false
-	for _, refFingerprint := range refFingerprints {
-		if !bytes.Equal(refFingerprint, tcbInfoCaFingerprint[:]) {
-			log.Warnf("TCB info CA fingerprint %q does not match reference CA fingerprint %q",
-				hex.EncodeToString(tcbInfoCaFingerprint[:]), hex.EncodeToString(refFingerprint))
-			continue
-		} else {
-			log.Debugf("Found Matching TCB Info CA fingerprint %q", hex.EncodeToString(refFingerprint))
-			fpMatch = true
-		}
-	}
-	if !fpMatch {
-		log.Warnf("Failed to find matching fingerprint for TCB Info CA")
-		return ar.CaFingerprint
-	}
-
-	// Verify that the QE identity root cert matches a reference CA fingerprint
-	qeIdentityCaFingerprint := sha256.Sum256(collateral.QeIdentityRootCert.Raw)
-	fpMatch = false
-	for _, refFingerprint := range refFingerprints {
-		if !bytes.Equal(refFingerprint, qeIdentityCaFingerprint[:]) {
-			log.Warnf("QE identity fingerprint %q does not match reference CA fingerprint %q",
-				hex.EncodeToString(qeIdentityCaFingerprint[:]), hex.EncodeToString(refFingerprint))
-			continue
-		} else {
-			log.Debugf("Found Matching QE identity CA fingerprint %q", hex.EncodeToString(refFingerprint))
-			fpMatch = true
-		}
-	}
-	if !fpMatch {
-		log.Warnf("Failed to find matching fingerprint for QE identity CA")
-		return ar.CaFingerprint
-	}
-
-	// Verify that the TCB info root cert matches a reference CA fingerprint
-	pckCrlCaFingerprint := sha256.Sum256(collateral.PckCrlRootCert.Raw)
-	fpMatch = false
-	for _, refFingerprint := range refFingerprints {
-		if !bytes.Equal(refFingerprint, pckCrlCaFingerprint[:]) {
-			log.Warnf("PCK CRL CA fingerprint %q does not match reference CA fingerprint %q",
-				hex.EncodeToString(pckCrlCaFingerprint[:]), hex.EncodeToString(refFingerprint))
-			continue
-		} else {
-			log.Debugf("Found Matching PCK CRL CA fingerprint %q", hex.EncodeToString(refFingerprint))
-			fpMatch = true
-		}
-	}
-	if !fpMatch {
-		log.Warnf("Failed to find matching fingerprint for PCK CRL CA")
-		return ar.CaFingerprint
-	}
+	log.Debugf("Successfully verified Intel root CA fingerprints")
 
 	return ar.NotSpecified
+}
+
+// matchFingerprint checks whether the SHA256 fingerprint of the certificate matches one of
+// the reference fingerprints
+func matchFingerprint(name string, cert *x509.Certificate, refFingerprints [][]byte) bool {
+	fp := sha256.Sum256(cert.Raw)
+	for _, ref := range refFingerprints {
+		if bytes.Equal(ref, fp[:]) {
+			log.Tracef("Found matching %v fingerprint %x", name, ref)
+			return true
+		}
+		log.Tracef("%v fingerprint %x does not match reference fingerprint %x", name, fp, ref)
+	}
+	log.Warnf("Failed to find matching fingerprint for %v (%x)", name, fp)
+	return false
 }
 
 func statusAccepted(status pcs.TcbComponentStatus, list []string) bool {
@@ -1203,12 +1152,12 @@ func statusAccepted(status pcs.TcbComponentStatus, list []string) bool {
 
 	for _, s := range l {
 		if strings.EqualFold(s, string(status)) {
-			log.Debugf("\tAccepted TCB info status %v (accepted statuses: %v)",
+			log.Tracef("\tAccepted TCB info status %v (accepted statuses: %v)",
 				status, strings.Join(l, ","))
 			return true
 		}
 	}
-	log.Warnf("\tDeclined TCB info status %v (accepted statuses: %v)",
+	log.Tracef("\tDeclined TCB info status %v (accepted statuses: %v)",
 		status, strings.Join(l, ","))
 	return false
 }

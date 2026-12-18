@@ -120,7 +120,7 @@ func getIntelEkCert(certificateUrl string) ([]byte, error) {
 		return nil, fmt.Errorf("error GET: %w", err)
 	}
 	defer resp.Body.Close()
-	log.Debugf("Response Status: %v", resp.Status)
+	log.Tracef("Response status: %v", resp.Status)
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("GET %v failed with status %v", certificateUrl, resp.Status)
 	}
@@ -183,7 +183,7 @@ func verifyEkCert(dbpath string, ek *x509.Certificate, manufacturer string, majo
 		if !ok {
 			return errors.New("failed to append intermediate certificates from database")
 		}
-		log.Debug("Added certificates to intermediates certificate pool")
+		log.Trace("Added certificates to intermediates certificate pool")
 	}
 
 	// Add TPM EK CA cert from database to certificate pool
@@ -199,7 +199,7 @@ func verifyEkCert(dbpath string, ek *x509.Certificate, manufacturer string, majo
 	if !ok {
 		return errors.New("failed to append root certificate from database")
 	}
-	log.Debug("Added certificates to root certificate pool")
+	log.Trace("Added certificates to root certificate pool")
 
 	// TODO the ST certificates contain the x509 v3 extension with OID 2.5.29.17
 	// which is not handled by default. Check for other certs and decide how to handle

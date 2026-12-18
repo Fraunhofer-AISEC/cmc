@@ -118,8 +118,6 @@ func (sgx *Sgx) populateCollateralCache() {
 
 func (sgx *Sgx) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 
-	log.Debug("Collecting SGX evidence")
-
 	if sgx == nil {
 		return nil, errors.New("internal error: SGX object is nil")
 	}
@@ -213,7 +211,7 @@ func (sgx *Sgx) provision() error {
 		return fmt.Errorf("failed to get PCK certificate extensions: %w", err)
 	}
 	sgx.fmspc = exts.FMSPC
-	log.Tracef("PCK FMSPC: %v", exts.FMSPC)
+	log.Debugf("PCK FMSPC: %v", exts.FMSPC)
 
 	return nil
 }
@@ -265,17 +263,17 @@ func fetchAk() ([]*x509.Certificate, error) {
 func provisioningRequired(p string) bool {
 	// Stateless operation always requires provisioning
 	if p == "" {
-		log.Info("SGX Provisioning REQUIRED")
+		log.Debug("SGX Provisioning REQUIRED (no storage path)")
 		return true
 	}
 
 	// If any of the required files is not present, we need to provision
 	if _, err := os.Stat(path.Join(p, sgxChainFile)); err != nil {
-		log.Info("SGX Provisioning REQUIRED")
+		log.Debug("SGX Provisioning REQUIRED (no AK cert chain)")
 		return true
 	}
 
-	log.Info("SGX Provisioning NOT REQUIRED")
+	log.Debug("SGX Provisioning NOT REQUIRED")
 
 	return false
 }

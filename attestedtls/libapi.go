@@ -24,7 +24,6 @@ import (
 	"fmt"
 
 	"github.com/Fraunhofer-AISEC/cmc/api"
-	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
 	"github.com/Fraunhofer-AISEC/cmc/cmc"
 	"github.com/Fraunhofer-AISEC/cmc/internal"
 	"github.com/Fraunhofer-AISEC/cmc/keymgr"
@@ -97,7 +96,7 @@ func (a LibApi) verifyAR(
 		Policies: policies,
 	}
 
-	log.Debug("Verifier: verifying attestation report")
+	log.Debug("Verifying attestation report")
 	result := verifier.Verify(req.Report, req.Nonce, verifier.VerifyOptions{
 		Policies:        req.Policies,
 		PolicyEngine:    cmcInst.PolicyEngineSelect,
@@ -117,15 +116,7 @@ func (a LibApi) verifyAR(
 		log.Tracef("Will not return attestation result: no callback specified")
 	}
 
-	switch result.Summary.Status {
-	case ar.StatusSuccess:
-		log.Debugf("Attestation report verification successful")
-	case ar.StatusWarn:
-		log.Debugf("Attestation report verification passed with warnings")
-	default:
-		return errors.New("attestation report verification failed")
-	}
-	return nil
+	return checkResult(result)
 }
 
 func (a LibApi) fetchSignature(cc *CmcConfig, digest []byte, opts crypto.SignerOpts) ([]byte, error) {

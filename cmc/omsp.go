@@ -29,7 +29,6 @@ import (
 )
 
 func AddOmspToMetadata(metadata map[string][]byte, ser ar.Serializer, rootCas []*x509.Certificate, alg crypto.Hash) (map[string][]byte, []string, error) {
-	log.Tracef("Requesting revocation information for manifests from OMSP server")
 	omspReqs, err := getOmspRequests(metadata)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to derive OMSP requests from metadata: %v", err)
@@ -38,6 +37,8 @@ func AddOmspToMetadata(metadata map[string][]byte, ser ar.Serializer, rootCas []
 	omspData := make([][]byte, 0)
 	omspHashes := make([]string, 0)
 	for server, omspReq := range omspReqs {
+		log.Debugf("Requesting revocation information for %v manifests from OMSP server %v",
+			len(omspReq.ManifestHashes), server)
 		omspResp, err := provision.FetchRevocationStatus(server, omspReq, ser, rootCas, false)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to fetch revocation status for manifests from %v: %v", server, err)
@@ -62,7 +63,7 @@ func getOmspRequests(metadata map[string][]byte) (map[string]provision.OmspReque
 
 	log.Debugf("Building OMSP requests for checking revocation of all SW manifests")
 	for hash, elem := range metadata {
-		log.Debugf("Checking manifest with hash %v", hash)
+		log.Tracef("Checking manifest with hash %v", hash)
 
 		// Get serialization format
 		s, err := ar.DetectSerialization(elem)
@@ -87,9 +88,9 @@ func getOmspRequests(metadata map[string][]byte) (map[string]provision.OmspReque
 
 		if in.Type == ar.TYPE_MANIFEST {
 			if in.OmspServer == "" {
-				log.Debugf("Manifest %v with hash %v does not contain a server URL for OmspRequests. Manifest is ignored during revocation check...", in.Name, hash)
+				log.Tracef("Manifest %v with hash %v does not contain a server URL for OmspRequests. Manifest is ignored during revocation check...", in.Name, hash)
 			} else {
-				log.Debugf("Adding hash %v for manifest %v to OmspRequest for server %v", hash, in.Name, in.OmspServer)
+				log.Tracef("Adding hash %v for manifest %v to OmspRequest for server %v", hash, in.Name, in.OmspServer)
 				omspReq := omspReqs[in.OmspServer]
 				omspReq.ArVersion = ar.GetReportVersion()
 				omspReq.ManifestHashes = append(omspReq.ManifestHashes, hash)
@@ -141,7 +142,7 @@ func (cmc *Cmc) UpdateOmsps() {
 		}
 
 		if requestNewOmsp {
-			log.Tracef("Requesting revocation information for manifests from OMSP server %v", omspResp.Server)
+			log.Debugf("Requesting revocation information for manifests from OMSP server %v", omspResp.Server)
 
 			//Generate OMSP requests only once when the first OMSP response needs to be updated
 			if _, found := reqList[omspResp.Server]; !found {

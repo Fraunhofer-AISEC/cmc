@@ -72,14 +72,12 @@ type ImageDescription struct {
 
 func NewDb(path string, maxRowsPerProver, maxRows int, defaultCategory string) (*Db, error) {
 
-	log.Tracef("Opening database %v", path)
+	log.Debugf("Using database %v", path)
 
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite3 DB: %w", err)
 	}
-
-	log.Tracef("Openend database %v", path)
 
 	if err = createTables(db); err != nil {
 		return nil, fmt.Errorf("failed to create tables: %w", err)
@@ -136,7 +134,7 @@ func (db *Db) InsertResult(data []byte, category string) error {
 		return errors.New("cannot insert into database: The result prover field is empty")
 	}
 
-	log.Tracef("Inserting prover '%v' into %v (category %v)",
+	log.Debugf("Inserting prover '%v' into %v (category %v)",
 		header.Prover.Hostname, tableResults, category)
 
 	// Create ID through hashing
@@ -546,7 +544,8 @@ func (db *Db) InsertOcsfFinding(data []byte, category string) error {
 		findingUID = header.FindingInfo.UID
 	}
 
-	log.Tracef("Inserting OCSF finding '%v' into %v", findingUID, tableOcsfFindings)
+	log.Debugf("Inserting OCSF finding '%v' into %v (category %v)", findingUID,
+		tableOcsfFindings, category)
 
 	digest := sha256.Sum256(data)
 	id := hex.EncodeToString(digest[:])
@@ -626,8 +625,8 @@ func (db *Db) InsertNetworkEvent(data []byte, category string) error {
 		return fmt.Errorf("failed to unmarshal network event header")
 	}
 
-	log.Tracef("Inserting network event '%v -> %v' into %v",
-		header.Verifier.Hostname, header.Prover.Hostname, tableNetworkEvents)
+	log.Debugf("Inserting network event '%v -> %v' into %v (category %v)",
+		header.Verifier.Hostname, header.Prover.Hostname, tableNetworkEvents, category)
 
 	digest := sha256.Sum256(data)
 	id := hex.EncodeToString(digest[:])

@@ -211,7 +211,7 @@ func performSnpSetupHashTablePage(cmdline, kernel, initRfs string) ([]byte, erro
 	table.Kernel.Length = uint16(binary.Size(table.Kernel))
 
 	// log debug information
-	log.Debugf("Commandline : %x", cmdlineData)
+	log.Tracef("Commandline : %x", cmdlineData)
 	log.Debugf("Kernel hash : %x", table.Kernel.hash)
 	log.Debugf("Cmdline hash: %x", table.Cmdline.hash)
 	log.Debugf("Initrfs hash: %x", table.InitRfs.hash)

@@ -18,7 +18,7 @@ package verifier
 import (
 	"bytes"
 	"crypto"
-	"encoding/hex"
+	"errors"
 	"fmt"
 
 	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
@@ -63,16 +63,14 @@ func VerifySwima(
 		result.Signature = sigs[0]
 	}
 	if sigResult.Status != ar.StatusSuccess {
-		log.Warnf("Failed to verify ima evidence")
-		result.Summary.Fail(ar.VerifyEvidence)
+		result.Summary.Fail(ar.VerifyEvidence, errors.New("invalid IMA evidence signature"))
 		return result
 	}
 	log.Debug("Successfully verified IMA measurement signature")
 
 	imaEvidence := new(ar.SwEvidence)
 	if err := s.Unmarshal(payload, imaEvidence); err != nil {
-		log.Warnf("Failed to unmarshal ima evidence")
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, fmt.Errorf("failed to unmarshal IMA evidence: %w", err))
 		return result
 	}
 
@@ -87,8 +85,7 @@ func VerifySwima(
 		refHash := ref.GetHash(crypto.SHA256)
 		refIdx, err := ref.GetIndex()
 		if err != nil {
-			log.Warnf("reference value %v missing index: %v", ref.Name, err)
-			result.Summary.Fail(ar.Internal, err)
+			result.Summary.Fail(ar.Internal, fmt.Errorf("reference value %v missing index: %w", ref.Name, err))
 			ok = false
 			continue
 		}
@@ -161,7 +158,7 @@ func VerifySwima(
 					HashAlg:  crypto.SHA256.String(),
 				}
 				result.Artifacts = append(result.Artifacts, r)
-				log.Warnf("no IMA reference value found for measurement: %v", hex.EncodeToString(eventHash))
+				log.Warnf("No IMA reference value found for measurement %v: %x", event.Name, eventHash)
 				ok = false
 			}
 			aggregatedHash = internal.ExtendSha256(aggregatedHash, eventHash)
@@ -169,8 +166,6 @@ func VerifySwima(
 	}
 
 	if !bytes.Equal(aggregatedHash, imaEvidence.Sha256) {
-		log.Warnf("Aggregated IMA hash does not match evidence hash (%v vs %v)",
-			hex.EncodeToString(aggregatedHash), hex.EncodeToString(imaEvidence.Sha256))
 		ok = false
 		result.Summary.Fail(ar.VerifyAggregatedSwHash,
 			fmt.Errorf("aggregated hash %x does not match evidence %x", aggregatedHash, imaEvidence.Sha256))
@@ -179,8 +174,6 @@ func VerifySwima(
 	}
 
 	result.Summary.Status = result.Summary.Status.Worse(ar.StatusFromBool(ok))
-
-	log.Debugf("Finished verifying IMA measurements. Success: %v", ok)
 
 	return result
 }

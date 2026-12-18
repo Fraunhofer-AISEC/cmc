@@ -144,7 +144,7 @@ func (c *Client) CloseIdleConnections() {
 		log.Warn("Cannot close idle connections: client not initialized")
 	}
 
-	log.Debug("Cloding idle connections")
+	log.Debug("Closing idle connections")
 
 	c.client.CloseIdleConnections()
 }
@@ -186,7 +186,7 @@ func prepareClient(c *Client) error {
 					return nil, errors.New("failed to dial internal: no TLS config provided")
 				}
 
-				log.Debugf("Dialing TLS address: %v", addr)
+				log.Tracef("Dialing TLS address: %v", addr)
 
 				conn, err := atls.Dial("tcp", addr, c.Transport.TLSClientConfig,
 					atls.WithSerializer(c.Transport.Serializer),

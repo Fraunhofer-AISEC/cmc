@@ -102,7 +102,7 @@ func atlsHandshakeStart(conn *tls.Conn, fingerprint string, cc *CmcConfig, endpo
 		}
 	}
 
-	log.Debugf("Performing atls handshake with attesttation mode %v with peer %v", cc.Attest.String(), peerAddr)
+	log.Debugf("Performing atls handshake with attestation mode %v with peer %v", cc.Attest.String(), peerAddr)
 
 	if cc.Serializer == nil {
 		return fmt.Errorf("internal error: API serializer is nil")
@@ -157,12 +157,12 @@ func atlsHandshakeStart(conn *tls.Conn, fingerprint string, cc *CmcConfig, endpo
 		ownResp.Report, err = cc.CmcApi.obtainAR(cc, ownBinding, req.Cached)
 		if err != nil {
 			ownResp.Error = fmt.Errorf("internal error: prover %v: could not obtain own AR: %w", ownAddr, err).Error()
-			log.Warn(ownResp.Error)
+			log.Error(ownResp.Error)
 		} else {
 			log.Tracef("Prover %v: Created report length %v", ownAddr, len(ownResp.Report))
 		}
 	} else {
-		log.Tracef("Prover %v: Skipping own attestation", ownAddr)
+		log.Debugf("Prover %v: Skipping own attestation", ownAddr)
 	}
 
 	// Send created atls handshake response to listener asynchronously to avoid TCP deadlock
@@ -211,9 +211,23 @@ func atlsHandshakeStart(conn *tls.Conn, fingerprint string, cc *CmcConfig, endpo
 		}
 		log.Tracef("Verifier %v: attestation report verification from %v successful", ownAddr, peerAddr)
 	} else {
-		log.Tracef("Verifier %v: skipping peer verification", ownAddr)
+		log.Debugf("Verifier %v: Skipping peer verification", ownAddr)
 	}
 
+	return nil
+}
+
+// checkResult returns an error if the attestation result does not indicate success
+func checkResult(result *ar.AttestationResult) error {
+	switch result.Summary.Status {
+	case ar.StatusSuccess:
+		log.Debugf("Attestation report verification successful")
+	case ar.StatusWarn:
+		log.Warnf("Attestation report verification passed with warnings: %v",
+			result.Summary.ErrorCodes)
+	default:
+		return fmt.Errorf("attestation report verification failed: %v", result.Summary.ErrorCodes)
+	}
 	return nil
 }
 
@@ -256,7 +270,8 @@ func aTlsHandshakeComplete(conn *tls.Conn, s ar.Serializer, handshakeError error
 	}
 
 	if handshakeError == nil && resp.Success {
-		log.Debug("atls handshake successful")
+		log.Debugf("%v: atls handshake with peer %v successful", conn.LocalAddr().String(),
+			conn.RemoteAddr().String())
 	} else {
 		if handshakeError != nil {
 			return fmt.Errorf("%v: attestation with peer %v failed: %v", conn.LocalAddr().String(),

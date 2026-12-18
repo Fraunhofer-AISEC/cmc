@@ -125,7 +125,7 @@ func request(c *Config) error {
 
 	content, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Warn("Failed to read response")
+		log.Warnf("Failed to read response: %v", err)
 	} else {
 		log.Infof("Received from server: '%v'", string(content))
 		log.Debugf("Client-side aHTTPS request completed")

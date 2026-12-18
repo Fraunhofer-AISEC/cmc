@@ -51,21 +51,21 @@ func Dial(network string, addr string, config *tls.Config, moreConfigs ...Connec
 		return nil, tlsHandshakeError(err, config, addr, serverName(config, addr))
 	}
 
-	log.Debug("Connection established, getting connection state")
+	log.Trace("Connection established, getting connection state")
 	cs := conn.ConnectionState()
 	if !cs.HandshakeComplete {
 		return nil, errors.New("internal error: handshake not complete")
 	}
-	log.Debug("TLS handshake complete")
+	log.Trace("TLS handshake complete")
 
 	// Retrieve peer's TLS leaf certificate fingerprint to be used as peer ID for peer cache
-	log.Debug("Retrieving TLS certificate fingerprint as peer ID")
+	log.Trace("Retrieving TLS certificate fingerprint as peer ID")
 	var fingerprint string
 	if len(cs.PeerCertificates) > 0 {
 		f := sha256.Sum256(cs.PeerCertificates[0].Raw)
 		fingerprint = hex.EncodeToString(f[:])
 	}
-	log.Debugf("Successfully retrieved peer TLS fingerprint: %v", fingerprint)
+	log.Debugf("Peer %v TLS fingerprint: %v", addr, fingerprint)
 
 	// Perform remote attestation
 	err = atlsHandshakeStart(conn, fingerprint, cc, Endpoint_Client)
@@ -75,6 +75,6 @@ func Dial(network string, addr string, config *tls.Config, moreConfigs ...Connec
 		return nil, fmt.Errorf("atls handshake failed: %w", err)
 	}
 
-	log.Info("Client-side aTLS connection complete")
+	log.Infof("Client-side aTLS connection to %v complete", addr)
 	return conn, nil
 }

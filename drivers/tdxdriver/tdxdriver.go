@@ -133,8 +133,6 @@ func (tdx *Tdx) populateCollateralCache() {
 
 func (tdx *Tdx) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 
-	log.Debug("Collecting TDX evidence")
-
 	if tdx == nil {
 		return nil, errors.New("internal error: TDX object is nil")
 	}
@@ -264,7 +262,7 @@ func (tdx *Tdx) provision() error {
 		return fmt.Errorf("failed to get PCK certificate extensions: %w", err)
 	}
 	tdx.fmspc = exts.FMSPC
-	log.Tracef("PCK FMSPC: %v", exts.FMSPC)
+	log.Debugf("PCK FMSPC: %v", exts.FMSPC)
 
 	return nil
 }
@@ -305,17 +303,17 @@ func fetchAk() ([]*x509.Certificate, error) {
 func provisioningRequired(p string) bool {
 	// Stateless operation always requires provisioning
 	if p == "" {
-		log.Info("TDX Provisioning REQUIRED")
+		log.Debug("TDX Provisioning REQUIRED (no storage path)")
 		return true
 	}
 
 	// If any of the required files is not present, we need to provision
 	if _, err := os.Stat(path.Join(p, akChainFile)); err != nil {
-		log.Info("TDX Provisioning REQUIRED")
+		log.Debug("TDX Provisioning REQUIRED (no AK cert chain)")
 		return true
 	}
 
-	log.Info("TDX Provisioning NOT REQUIRED")
+	log.Debug("TDX Provisioning NOT REQUIRED")
 
 	return false
 }
@@ -337,7 +335,7 @@ func (tdx *Tdx) loadCredentials() error {
 		return fmt.Errorf("failed to get PCK certificate extensions: %w", err)
 	}
 	tdx.fmspc = exts.FMSPC
-	log.Tracef("PCK FMSPC: %v", exts.FMSPC)
+	log.Debugf("PCK FMSPC: %v", exts.FMSPC)
 
 	return nil
 }
@@ -369,7 +367,7 @@ func GetCcel(path string) ([]ar.Artifact, error) {
 		return nil, fmt.Errorf("failed to parse CC eventlog: %w", err)
 	}
 
-	log.Tracef("Adding %v events to CCEL artifacts", len(eventlog.Events(register.HashSHA384)))
+	log.Debugf("Adding %v events to CCEL artifacts", len(eventlog.Events(register.HashSHA384)))
 	artifactsMap := map[int]ar.Artifact{}
 	for _, event := range eventlog.Events(register.HashSHA384) {
 

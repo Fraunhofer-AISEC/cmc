@@ -91,7 +91,7 @@ func Request(
 	body io.Reader,
 ) (*http.Response, error) {
 
-	log.Debugf("Sending EST %v request to %v", method, endpoint)
+	log.Tracef("Sending EST %v request to %v", method, endpoint)
 
 	req, err := http.NewRequest(method, endpoint, body)
 	if err != nil {
@@ -119,7 +119,7 @@ func Request(
 		return nil, fmt.Errorf("failed to perform HTTP request: %w", err)
 	}
 
-	log.Debug("Finished EST HTTP request")
+	log.Trace("Finished EST HTTP request")
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()

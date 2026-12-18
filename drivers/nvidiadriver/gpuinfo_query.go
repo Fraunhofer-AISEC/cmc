@@ -384,7 +384,6 @@ func GetHandle(i int) (*DeviceHandle, error) {
 	var handle C.nvmlDevice_t
 
 	if err := nvmlCheck(C.wrap_GetHandle(C.uint(i), &handle)); err != nil {
-		log.Infof("error fetching device handle for gpu %d : %s", i, err)
 		return nil, fmt.Errorf("nvmlDeviceGetHandleByIndex(%d): %w", i, err)
 	}
 

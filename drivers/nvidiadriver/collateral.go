@@ -286,17 +286,19 @@ func (nvidia *Nvidia) fetchCollateral(requests []CollateralRequest) ([]ar.Collat
 				if !oExists || verifyOCSPRecency(ocsps) != nil {
 					log.Debugf("OCSP invalid or missing for driver RIM %s. Fetching fresh values...", version)
 					certs, err := extractCertsFromRim(b64Rim)
-					if err == nil {
-						if freshOcsps, err := nvidia.fetchOCSP(certs, false); err == nil {
-							for j, resp := range freshOcsps {
-								writeCacheFile(nvidia.rimsCacheDir,
-									fmt.Sprintf("driver_rim_%s%d.ocsp", version, j), resp)
-							}
-							nvidia.collateralMu.Lock()
-							nvidia.ocsps[rimCertOCSPKey] = freshOcsps
-							nvidia.collateralMu.Unlock()
-							ocsps = freshOcsps
+					if err != nil {
+						log.Warnf("Failed to extract certs from driver RIM %v: %v", version, err)
+					} else if freshOcsps, err := nvidia.fetchOCSP(certs, false); err != nil {
+						log.Warnf("Failed to fetch OCSP responses for driver RIM %v: %v", version, err)
+					} else {
+						for j, resp := range freshOcsps {
+							writeCacheFile(nvidia.rimsCacheDir,
+								fmt.Sprintf("driver_rim_%s%d.ocsp", version, j), resp)
 						}
+						nvidia.collateralMu.Lock()
+						nvidia.ocsps[rimCertOCSPKey] = freshOcsps
+						nvidia.collateralMu.Unlock()
+						ocsps = freshOcsps
 					}
 				}
 
@@ -341,17 +343,19 @@ func (nvidia *Nvidia) fetchCollateral(requests []CollateralRequest) ([]ar.Collat
 				if !oExists || verifyOCSPRecency(ocsps) != nil {
 					log.Debugf("OCSP invalid or missing for VBIOS RIM %s. Fetching fresh values...", version)
 					certs, err := extractCertsFromRim(b64Rim)
-					if err == nil {
-						if freshOcsps, err := nvidia.fetchOCSP(certs, false); err == nil {
-							for j, resp := range freshOcsps {
-								writeCacheFile(nvidia.rimsCacheDir,
-									fmt.Sprintf("vbios_rim_%s%d.ocsp", version, j), resp)
-							}
-							nvidia.collateralMu.Lock()
-							nvidia.ocsps[rimCertOCSPKey] = freshOcsps
-							nvidia.collateralMu.Unlock()
-							ocsps = freshOcsps
+					if err != nil {
+						log.Warnf("Failed to extract certs from VBIOS RIM %v: %v", version, err)
+					} else if freshOcsps, err := nvidia.fetchOCSP(certs, false); err != nil {
+						log.Warnf("Failed to fetch OCSP responses for VBIOS RIM %v: %v", version, err)
+					} else {
+						for j, resp := range freshOcsps {
+							writeCacheFile(nvidia.rimsCacheDir,
+								fmt.Sprintf("vbios_rim_%s%d.ocsp", version, j), resp)
 						}
+						nvidia.collateralMu.Lock()
+						nvidia.ocsps[rimCertOCSPKey] = freshOcsps
+						nvidia.collateralMu.Unlock()
+						ocsps = freshOcsps
 					}
 				}
 
@@ -361,7 +365,7 @@ func (nvidia *Nvidia) fetchCollateral(requests []CollateralRequest) ([]ar.Collat
 
 			case COLLATERAL_TYPE_NVIDIA_CERT_OCSP:
 				if len(request.Identifier) < 2 {
-					log.Errorf("Malformed device cert OCSP request: missing required UUID or cert chain details")
+					errChan <- fmt.Errorf("malformed device cert OCSP request: missing UUID or cert chain")
 					return
 				}
 				uuid := request.Identifier[0]
@@ -377,13 +381,12 @@ func (nvidia *Nvidia) fetchCollateral(requests []CollateralRequest) ([]ar.Collat
 
 					certs, err := internal.ParseCertChain([]byte(rawCertChainToken))
 					if err != nil {
-						log.Errorf("Failed to parse incoming token certificates for %s: %v", deviceKey, err)
+						errChan <- fmt.Errorf("failed to parse device certificates for %s: %w", deviceKey, err)
 						return
 					}
-					log.Infof("fetching for deviceKey %s\n", uuid)
 					freshResponses, err := nvidia.fetchOCSP(certs, true)
 					if err != nil {
-						log.Errorf("Failed to retrieve operational live network OCSP responses: %v", err)
+						errChan <- fmt.Errorf("failed to fetch OCSP responses for %s: %w", deviceKey, err)
 						return
 					}
 

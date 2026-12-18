@@ -101,7 +101,6 @@ func VerifyTpm(
 		tpmsAttest.AttestedQuoteInfo.PCRSelection.PCRs, tpmsAttest.AttestedQuoteInfo.PCRDigest,
 		refComponents, quoteHashAlg, aggHashAlg)
 	if !ok {
-		log.Warn("failed to recalculate PCRs")
 		result.Summary.Status = ar.StatusFail
 	}
 	result.TpmResult = tpmResult
@@ -109,8 +108,7 @@ func VerifyTpm(
 
 	mCerts, err := internal.ParseCertsDer(collateral.Certs)
 	if err != nil {
-		log.Warnf("Failed to parse measurement certs: %v", err)
-		result.Signature.CertChainCheck.Fail(ar.ParseCert)
+		result.Signature.CertChainCheck.Fail(ar.ParseCert, err)
 		result.Summary.Status = ar.StatusFail
 		return result
 	}
@@ -122,14 +120,13 @@ func VerifyTpm(
 
 	x509Chains, err := internal.VerifyCertChain(mCerts, cas, []x509.ExtKeyUsage{x509.ExtKeyUsageAny}, now())
 	if err != nil {
-		log.Warnf("Failed to verify TPM quote certificate chain: %v", err)
 		result.Summary.Status = ar.StatusFail
-		result.Signature.CertChainCheck.Fail(ar.VerifyCertChain)
+		result.Signature.CertChainCheck.Fail(ar.VerifyCertChain, err)
 	} else if requireAkEku && !internal.HasUnknownExtKeyUsage(mCerts[0], internal.OidAkCertificate) {
-		log.Warnf("TPM quote certificate %v lacks extended key usage tcg-kp-AIKCertificate",
-			mCerts[0].Subject.CommonName)
 		result.Summary.Status = ar.StatusFail
-		result.Signature.CertChainCheck.Fail(ar.AkExtKeyUsageMissing)
+		result.Signature.CertChainCheck.Fail(ar.AkExtKeyUsageMissing,
+			fmt.Errorf("TPM quote certificate %v lacks extended key usage tcg-kp-AIKCertificate",
+				mCerts[0].Subject.CommonName))
 	} else {
 		result.Signature.CertChainCheck.Status = ar.StatusSuccess
 		log.Debug("Successfully verified TPM certificate chain")
@@ -137,12 +134,6 @@ func VerifyTpm(
 
 	//Store details from (all) validated certificate chain(s) in the report
 	result.Signature.Certs = append(result.Signature.Certs, extractX509Chains(x509Chains)...)
-
-	if result.Summary.Status == ar.StatusSuccess {
-		log.Debugf("Successfully verified TPM measurements")
-	} else {
-		log.Warnf("Failed to verify TPM measurements")
-	}
 
 	return result
 }
@@ -484,7 +475,7 @@ func verifyPcrs(artifacts []ar.Artifact, quotedPcrSelection []int,
 			// The PCR is not covered by the quote at all. The prover chooses which PCRs it
 			// quotes, so a reference value must not be skipped just because its PCR is absent.
 			if ref.Optional {
-				log.Debugf("PCR%v not quoted, skipping optional reference value %v",
+				log.Tracef("PCR%v not quoted, skipping optional reference value %v",
 					idx, ref.Name)
 				continue
 			}

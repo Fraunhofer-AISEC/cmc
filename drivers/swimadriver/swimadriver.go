@@ -136,8 +136,6 @@ func (i *Swima) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 // is stored for evidence retrieval
 func (i *Swima) GetCollateral() ([]ar.Collateral, error) {
 
-	log.Debug("Collecting IMA collateral")
-
 	logPath := ima.DEFAULT_BINARY_RUNTIME_MEASUREMENTS
 	if _, err := os.Stat(logPath); err != nil {
 		return nil, fmt.Errorf("failed to stat IMA runtime measurements at %v: %w", logPath, err)
@@ -210,14 +208,14 @@ func (i *Swima) UpdateCerts() error {
 
 func provisioningRequired(p string) bool {
 	if p == "" {
-		log.Info("IMA Provisioning REQUIRED")
+		log.Debug("IMA Provisioning REQUIRED (no storage path)")
 		return true
 	}
 	if _, err := os.Stat(path.Join(p, akFile)); err != nil {
-		log.Info("IMA Provisioning REQUIRED")
+		log.Debug("IMA Provisioning REQUIRED (no AK)")
 		return true
 	}
-	log.Info("IMA Provisioning NOT REQUIRED")
+	log.Debug("IMA Provisioning NOT REQUIRED")
 	return false
 }
 

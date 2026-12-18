@@ -142,21 +142,21 @@ func (ln *Listener) handshake(conn net.Conn) error {
 		return tlsHandshakeError(err, ln.config, peer, "")
 	}
 
-	log.Debug("Connection established, getting connection state")
+	log.Trace("Connection established, getting connection state")
 	cs := tlsConn.ConnectionState()
 	if !cs.HandshakeComplete {
 		return errors.New("internal error: handshake not complete")
 	}
-	log.Debug("TLS handshake complete")
+	log.Trace("TLS handshake complete")
 
 	// Retrieve peer's TLS leaf certificate fingerprint to be used as peer ID for peer cache
-	log.Debug("Retrieving TLS certificate fingerprint as peer ID")
+	log.Trace("Retrieving TLS certificate fingerprint as peer ID")
 	var fingerprint string
 	if len(cs.PeerCertificates) > 0 {
 		f := sha256.Sum256(cs.PeerCertificates[0].Raw)
 		fingerprint = hex.EncodeToString(f[:])
 	}
-	log.Debugf("Successfully retrieved peer TLS fingerprint: %v", fingerprint)
+	log.Debugf("Peer %v TLS fingerprint: %v", peer, fingerprint)
 
 	// Perform remote attestation
 	err = atlsHandshakeStart(tlsConn, fingerprint, ln.cc, Endpoint_Server)
@@ -172,7 +172,7 @@ func (ln *Listener) handshake(conn net.Conn) error {
 		return fmt.Errorf("failed to reset deadline: %w", err)
 	}
 
-	log.Info("Server-side aTLS connection complete")
+	log.Infof("Server-side aTLS connection from %v complete", peer)
 
 	return nil
 }

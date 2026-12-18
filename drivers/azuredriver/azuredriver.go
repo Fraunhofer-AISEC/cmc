@@ -108,8 +108,6 @@ func (azure *Azure) Init(c *drivers.DriverConfig) error {
 
 func (azure *Azure) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 
-	log.Debug("Collecting azure measurements")
-
 	if azure == nil {
 		return nil, errors.New("internal error: azure object is nil")
 	}
@@ -170,17 +168,17 @@ func (azure *Azure) UpdateCerts() error {
 func provisioningRequired(p string) bool {
 	// Stateless operation always requires provisioning
 	if p == "" {
-		log.Info("Azure Provisioning REQUIRED")
+		log.Debug("Azure Provisioning REQUIRED (no storage path)")
 		return true
 	}
 
 	// If any of the required files is not present, we need to provision
 	if _, err := os.Stat(path.Join(p, akChainFile)); err != nil {
-		log.Info("Azure Provisioning REQUIRED")
+		log.Debug("Azure Provisioning REQUIRED (no AK cert chain)")
 		return true
 	}
 
-	log.Info("Azure Provisioning NOT REQUIRED")
+	log.Debug("Azure Provisioning NOT REQUIRED")
 
 	return false
 }
@@ -203,7 +201,7 @@ func (azure *Azure) provision() error {
 			return fmt.Errorf("failed to get PCK certificate extensions: %w", err)
 		}
 		azure.fmspc = exts.FMSPC
-		log.Tracef("PCK FMSPC: %v", exts.FMSPC)
+		log.Debugf("PCK FMSPC: %v", exts.FMSPC)
 	}
 
 	return nil
@@ -322,7 +320,7 @@ func (azure *Azure) loadCredentials() error {
 			return fmt.Errorf("failed to get PCK certificate extensions: %w", err)
 		}
 		azure.fmspc = exts.FMSPC
-		log.Tracef("PCK FMSPC: %v", exts.FMSPC)
+		log.Debugf("PCK FMSPC: %v", exts.FMSPC)
 	} else {
 		azure.vmType = ar.TYPE_EVIDENCE_AZURE_SNP
 	}

@@ -36,7 +36,7 @@ type OmspRequest struct {
 // FetchRevocationStatus fetches evidence of the current revocation status for all used manifests from a remote server
 // possibly add parameter for manifest identifiers
 func FetchRevocationStatus(endpoint string, or OmspRequest, ser ar.Serializer, rootCas []*x509.Certificate, useSystemRoots bool) ([]byte, error) {
-	log.Debugf("Requesting OMSP")
+	log.Debugf("Requesting OMSP status for %v manifests from %v", len(or.ManifestHashes), endpoint)
 
 	client, err := internal.NewHttpClient(rootCas, useSystemRoots, nil)
 	if err != nil {
@@ -50,7 +50,7 @@ func FetchRevocationStatus(endpoint string, or OmspRequest, ser ar.Serializer, r
 	}
 	body := io.NopCloser(bytes.NewBuffer(orbody))
 
-	log.Debug("Sending OMSP request")
+	log.Trace("Sending OMSP request")
 	req, err := http.NewRequest(method, endpoint, body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to make new HTTP request: %w", err)
@@ -69,7 +69,7 @@ func FetchRevocationStatus(endpoint string, or OmspRequest, ser ar.Serializer, r
 		return nil, fmt.Errorf("failed to perform HTTP request: %w", err)
 	}
 	defer resp.Body.Close()
-	log.Debug("Finished OMSP HTTP request")
+	log.Trace("Finished OMSP HTTP request")
 
 	payload, err := io.ReadAll(resp.Body)
 	if err != nil {

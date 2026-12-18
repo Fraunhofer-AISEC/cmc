@@ -543,12 +543,12 @@ func checkManifestRevocation(manifests []metadataEntry, omspMap map[string]Metad
 
 	success := StatusSuccess
 
-	log.Debug("Checking revocation status of manifests...")
+	log.Debugf("Checking revocation status of %v manifests", len(manifests))
 	for i := range manifests {
 		elem := &manifests[i].result
 		omspServer := manifests[i].meta.OmspServer
 		if omspServer == "" {
-			log.Debugf("Manifest %v with digest %v does not contain omsp request URL. Ignore",
+			log.Tracef("Manifest %v with digest %v does not contain omsp request URL. Ignore",
 				elem.Name, elem.Digest)
 			elem.Summary.appendDetails(
 				"Revocation check for manifest was not possible, because manifest contains no OmspServer URL")
@@ -561,42 +561,38 @@ func checkManifestRevocation(manifests []metadataEntry, omspMap map[string]Metad
 			if resp.ManifestHash == elem.Digest {
 				omspFound = true
 
-				log.Debugf("Found OMSP Response for Manifest %v (%v)", elem.Name, elem.Digest)
-				elem.OmspValidity = checkOmspValidity(resp.ThisUpdate, resp.NextUpdate)
-				if elem.OmspValidity.Status == StatusFail {
-					log.Debugf("Check for validity of the omsp response failed with error code(s) %v", elem.OmspValidity.ErrorCodes)
-				} else {
-					log.Debugf("omsp response is valid")
-				}
+				log.Tracef("Found OMSP Response for Manifest %v (%v)", elem.Name, elem.Digest)
+				elem.OmspValidity = checkOmspValidity(elem.Name, resp.ThisUpdate, resp.NextUpdate)
 
 				elem.OmspStatus = &Result{}
 				elem.OmspStatus.Got = string(resp.Status)
 				switch resp.Status {
 				case OmspStatusGood:
-					log.Debugf("%v is still valid (not revoked)", elem.Name)
+					log.Tracef("%v is still valid (not revoked)", elem.Name)
 					elem.OmspStatus.Status = StatusSuccess
 				case OmspStatusOutdated:
-					log.Debugf("%v is outdated (but not revoked)", elem.Name)
-					elem.OmspStatus.Warn(ManifestOutdated)
+					elem.OmspStatus.Warn(ManifestOutdated,
+						fmt.Errorf("manifest %v is outdated (but not revoked)", elem.Name))
 				case OmspStatusRevoked:
-					log.Debugf("%v is revoked", elem.Name)
-					elem.OmspStatus.Fail(ManifestRevoked)
+					elem.OmspStatus.Fail(ManifestRevoked,
+						fmt.Errorf("manifest %v is revoked (%v)", elem.Name, resp.RevocationReason))
 					elem.RevocationTime = resp.RevocationTime
 					elem.RevocationReason = resp.RevocationReason
 				case OmspStatusUnknown:
-					log.Debugf("For %v the OMSP provider had no revocation information", elem.Name)
-					elem.OmspStatus.Fail(ManifestRevocationUnknown)
+					elem.OmspStatus.Fail(ManifestRevocationUnknown,
+						fmt.Errorf("OMSP provider has no revocation information for manifest %v", elem.Name))
 				default:
-					log.Debugf("%v has an unknown revocation status assigned %v", elem.Name, resp.Status)
-					elem.OmspStatus.Fail(ManifestRevocationUnknown)
+					elem.OmspStatus.Fail(ManifestRevocationUnknown,
+						fmt.Errorf("unknown revocation status %v for manifest %v", resp.Status, elem.Name))
 				}
 				break
 			}
 		}
 		if !omspFound {
-			log.Debugf("For %v (digest: %v) no revocation information was provided", elem.Name, elem.Digest)
 			elem.OmspStatus = &Result{}
-			elem.OmspStatus.Fail(ManifestRevocationUnknown)
+			elem.OmspStatus.Fail(ManifestRevocationUnknown,
+				fmt.Errorf("no revocation information provided for manifest %v (digest %v)",
+					elem.Name, elem.Digest))
 		}
 
 		omspStatus := elem.OmspStatus.Status
@@ -609,20 +605,20 @@ func checkManifestRevocation(manifests []metadataEntry, omspMap map[string]Metad
 	return success
 }
 
-func checkOmspValidity(thisUpdate string, nextUpdate string) *Result {
+func checkOmspValidity(name, thisUpdate, nextUpdate string) *Result {
 	result := &Result{
 		Status: StatusSuccess,
 	}
 
 	notBefore, err := time.Parse(time.RFC3339, thisUpdate)
 	if err != nil {
-		result.Fail(ParseTime, err)
+		result.Fail(ParseTime, fmt.Errorf("OMSP response for manifest %v: %w", name, err))
 		return result
 	}
 	currentTime := time.Now()
 
 	if notBefore.After(currentTime) {
-		result.Fail(NotYetValid)
+		result.Fail(NotYetValid, fmt.Errorf("OMSP response for manifest %v not yet valid", name))
 		result.Got = currentTime.String()
 		result.ExpectedBetween = []string{thisUpdate, nextUpdate}
 	}
@@ -630,12 +626,12 @@ func checkOmspValidity(thisUpdate string, nextUpdate string) *Result {
 	if nextUpdate != "" {
 		notAfter, err := time.Parse(time.RFC3339, nextUpdate)
 		if err != nil {
-			result.Fail(ParseTime, err)
+			result.Fail(ParseTime, fmt.Errorf("OMSP response for manifest %v: %w", name, err))
 			return result
 		}
 
 		if currentTime.After(notAfter) {
-			result.Fail(Expired)
+			result.Fail(Expired, fmt.Errorf("OMSP response for manifest %v expired", name))
 			result.Got = currentTime.String()
 			result.ExpectedBetween = []string{thisUpdate, nextUpdate}
 		}

@@ -47,8 +47,9 @@ func (s *Server) verifyAttestationReport(csr *x509.CertificateRequest, report []
 	}
 	nonce := sha256.Sum256(pubKey)
 
-	log.Debugf("Verifying attestation report with SKI as nonce: %v",
-		hex.EncodeToString(nonce[:]))
+	log.Debugf("Verifying attestation report for CSR CN=%v against %v metadata CAs",
+		csr.Subject.CommonName, len(s.rootCas))
+	log.Tracef("Using SKI as nonce: %v", hex.EncodeToString(nonce[:]))
 
 	// Verify the attestation report
 	result := verifier.Verify(report, nonce[:], verifier.VerifyOptions{
@@ -62,7 +63,7 @@ func (s *Server) verifyAttestationReport(csr *x509.CertificateRequest, report []
 	hostname, _ := internal.Fqdn()
 	result.Verifier = ar.Endpoint{Hostname: hostname}
 
-	log.Debug("Publishing result...")
+	log.Trace("Publishing result")
 	wg := new(sync.WaitGroup)
 	wg.Add(1)
 	defer wg.Wait()

@@ -111,7 +111,7 @@ func Generate(nonce []byte, claims map[string][]byte, cached []string, metadata 
 		log.Debugf("Getting collateral from %v", driver.Name())
 		collateral, err := driver.GetCollateral()
 		if err != nil {
-			return nil, fmt.Errorf("failed to get collateral: %w", err)
+			return nil, fmt.Errorf("failed to get collateral from %v: %w", driver.Name(), err)
 		}
 		report.Context.Collateral = append(report.Context.Collateral, collateral...)
 	}
@@ -129,7 +129,7 @@ func Generate(nonce []byte, claims map[string][]byte, cached []string, metadata 
 		log.Debugf("Getting evidence from %v with evidence nonce %x", driver.Name(), evidenceNonce)
 		evidence, err := driver.GetEvidence(evidenceNonce)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get evidence: %w", err)
+			return nil, fmt.Errorf("failed to get evidence from %v: %w", driver.Name(), err)
 		}
 		report.Evidences = append(report.Evidences, evidence...)
 	}

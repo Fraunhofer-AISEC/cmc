@@ -27,6 +27,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -254,9 +255,11 @@ func newSwKey(keyAlg string) (crypto.Signer, error) {
 
 func (mgr *KeyMgr) loadKeys() error {
 
-	if _, err := os.Stat(mgr.keyPath); err != nil {
+	if _, err := os.Stat(mgr.keyPath); errors.Is(err, os.ErrNotExist) {
 		log.Debug("No IKs to load")
 		return nil
+	} else if err != nil {
+		return fmt.Errorf("failed to check key path: %w", err)
 	}
 
 	files, err := os.ReadDir(mgr.keyPath)
@@ -271,7 +274,7 @@ func (mgr *KeyMgr) loadKeys() error {
 		path := path.Join(mgr.keyPath, f.Name())
 		keyBytes, err := os.ReadFile(path)
 		if err != nil {
-			log.Warnf("Failed to read key file: %v", err)
+			log.Warnf("Failed to read key file %v: %v", path, err)
 			continue
 		}
 
@@ -280,12 +283,12 @@ func (mgr *KeyMgr) loadKeys() error {
 		case KeyPEM:
 			p, err := internal.ParsePrivateKey(keyBytes)
 			if err != nil {
-				log.Warnf("Failed to parse private key: %v", err)
+				log.Warnf("Failed to parse private key %v: %v", id, err)
 				continue
 			}
 			priv, ok := p.(crypto.Signer)
 			if !ok {
-				log.Warnf("Private key type %T does not implement signer interface", p)
+				log.Warnf("Private key %v type %T does not implement signer interface", id, p)
 				continue
 			}
 			mgr.keys[id] = key{
@@ -294,12 +297,12 @@ func (mgr *KeyMgr) loadKeys() error {
 			log.Tracef("Successfully loaded key with id %s", id)
 		case KeyTPM:
 			if mgr.tpm == nil {
-				log.Warnf("Failed to load tpm key: tpm support disabled")
+				log.Warnf("Failed to load tpm key %v: tpm support disabled", id)
 				continue
 			}
 			tpmKey, err := tpmdriver.ImportKey(mgr.tpm, keyBytes)
 			if err != nil {
-				log.Warnf("Failed to import tpm key: %v", err)
+				log.Warnf("Failed to import tpm key %v: %v", id, err)
 				continue
 			}
 			mgr.keys[id] = key{
@@ -307,7 +310,7 @@ func (mgr *KeyMgr) loadKeys() error {
 			}
 			log.Tracef("Successfully loaded tpm key with id %s", id)
 		default:
-			log.Warnf("Failed to detect key format")
+			log.Warnf("Failed to detect key format of %v", path)
 			continue
 		}
 	}
@@ -316,9 +319,11 @@ func (mgr *KeyMgr) loadKeys() error {
 
 func (mgr *KeyMgr) loadCerts() error {
 
-	if _, err := os.Stat(mgr.certsPath); err != nil {
+	if _, err := os.Stat(mgr.certsPath); errors.Is(err, os.ErrNotExist) {
 		log.Debug("No IK certs to load")
 		return nil
+	} else if err != nil {
+		return fmt.Errorf("failed to check certs path: %w", err)
 	}
 
 	files, err := os.ReadDir(mgr.certsPath)
@@ -333,12 +338,12 @@ func (mgr *KeyMgr) loadCerts() error {
 		path := path.Join(mgr.certsPath, f.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			log.Warnf("Failed to read cert file: %v", err)
+			log.Warnf("Failed to read cert file %v: %v", path, err)
 			continue
 		}
 		certs, err := internal.ParseCertsPem(data)
 		if err != nil {
-			log.Warnf("Failed to parse certs: %v", err)
+			log.Warnf("Failed to parse certs %v: %v", path, err)
 			continue
 		}
 

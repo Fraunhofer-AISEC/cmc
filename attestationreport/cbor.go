@@ -150,14 +150,13 @@ func (s cborSerializer) Verify(data []byte, verifier Verifier) ([]byte, []Signat
 			for _, rawCert := range x5Chain {
 				cert, okCert := rawCert.([]byte)
 				if !okCert {
-					log.Warnf("failed to decode certificate chain")
+					err := fmt.Errorf("failed to decode certificate chain")
 					result.Fail(DecodeCertChain)
-					sigs[i].CertChainCheck.Fail(DecodeCertChain)
+					sigs[i].CertChainCheck.Fail(DecodeCertChain, err)
 					continue
 				}
 				x509Cert, err := x509.ParseCertificate(cert)
 				if err != nil {
-					log.Warnf("failed to parse leaf certificate: %v", err)
 					result.Status = StatusFail
 					sigs[i].CertChainCheck.Fail(ParseCert, err)
 					continue

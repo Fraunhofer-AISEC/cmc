@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
@@ -71,7 +72,7 @@ func VerifyIas(
 	}
 
 	if len(refComponents) == 0 {
-		result.Summary.Fail(ar.RefValNotPresent)
+		result.Summary.Fail(ar.RefValNotPresent, errors.New("no IAS reference values present"))
 		return result
 	}
 
@@ -92,7 +93,6 @@ func VerifyIas(
 	sigResult, payload := verifyIat(evidence.Data, certs[0])
 	result.Signature.SignCheck = sigResult
 	if sigResult.Status != ar.StatusSuccess {
-		log.Warnf("IAS signature verification failed")
 		result.Summary.Fail(ar.VerifySignature)
 		return result
 	}
@@ -102,8 +102,7 @@ func VerifyIas(
 	iat := &Iat{}
 	err = s.Unmarshal(payload, iat)
 	if err != nil {
-		log.Warnf("Failed to unmarshal IAT: %v", err)
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, fmt.Errorf("failed to unmarshal IAT: %w", err))
 		return result
 	}
 
@@ -122,8 +121,7 @@ func VerifyIas(
 	// Verify certificate chain
 	x509Chains, err := internal.VerifyCertChain(certs, []*x509.Certificate{ca}, []x509.ExtKeyUsage{x509.ExtKeyUsageAny}, now())
 	if err != nil {
-		log.Warnf("Failed to verify certificate chain: %v", err)
-		result.Summary.Fail(ar.VerifyCertChain)
+		result.Summary.Fail(ar.VerifyCertChain, err)
 		ok = false
 	}
 
@@ -144,8 +142,8 @@ func VerifyIas(
 		log.Tracef("Found reference value %v: %x", ref.Name, ref.GetHash(crypto.SHA256))
 		ta, err := ref.GetTrustAnchor()
 		if err != nil || ta != ar.TRUST_ANCHOR_IAS {
-			log.Tracef("IAS reference value invalid trust anchor %v (err: %v)", ta, err)
-			result.Summary.Fail(ar.RefValType)
+			result.Summary.Fail(ar.RefValType, fmt.Errorf(
+				"IAS reference value %v invalid trust anchor %v (err: %v)", ref.Name, ta, err))
 			return result
 		}
 		found := false
@@ -164,6 +162,8 @@ func VerifyIas(
 			}
 		}
 		if !found {
+			log.Warnf("Failed to find measurement for IAS reference value %v: %x", ref.Name,
+				ref.GetHash(crypto.SHA256))
 			ok = false
 			result.Artifacts = append(result.Artifacts,
 				ar.DigestResult{
@@ -197,6 +197,8 @@ func VerifyIas(
 			}
 		}
 		if !found {
+			log.Warnf("Failed to find IAS reference value for measurement %v: %x",
+				swc.MeasurementDescription, swc.MeasurementValue)
 			ok = false
 			result.Artifacts = append(result.Artifacts, ar.DigestResult{
 				Name:     swc.MeasurementDescription,

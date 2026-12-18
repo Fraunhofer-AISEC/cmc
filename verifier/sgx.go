@@ -62,28 +62,27 @@ func VerifySgx(
 	}
 
 	if len(refComponents) == 0 {
-		log.Warnf("Could not find SGX reference value")
-		result.Summary.Fail(ar.RefValNotPresent)
+		result.Summary.Fail(ar.RefValNotPresent, errors.New("no SGX reference value present"))
 		return result
 	} else if len(refComponents) > 1 {
-		log.Debugf("Report contains %v reference values. Currently, only one SGX reference value is supported",
-			len(refComponents))
-		result.Summary.Fail(ar.RefValMultiple)
+		result.Summary.Fail(ar.RefValMultiple, fmt.Errorf(
+			"report contains %v reference values, but only one SGX reference value is supported",
+			len(refComponents)))
 		return result
 	}
 	sgxReferenceValue := refComponents[0]
 
 	// Validate Parameters:
 	if len(evidence.Data) < SGX_QUOTE_MIN_SIZE {
-		log.Warnf("Invalid SGX Report")
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, fmt.Errorf("SGX report too short (%v bytes)",
+			len(evidence.Data)))
 		return result
 	}
 
 	ta, err := sgxReferenceValue.GetTrustAnchor()
 	if err != nil || ta != ar.TRUST_ANCHOR_SGX {
-		log.Warnf("SGX reference value invalid trust anchor %v (err: %v)", ta, err)
-		result.Summary.Fail(ar.RefValType)
+		result.Summary.Fail(ar.RefValType, fmt.Errorf("SGX reference value %v invalid trust anchor %v (err: %v)",
+			sgxReferenceValue.Name, ta, err))
 		return result
 	}
 
@@ -95,8 +94,7 @@ func VerifySgx(
 	// Extract the attestation report into the SGXReport data structure
 	sgxQuote, err := DecodeSgxReport(evidence.Data)
 	if err != nil {
-		log.Warnf("Failed to decode SGX report: %v", err)
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, err)
 		return result
 	}
 
@@ -119,38 +117,35 @@ func VerifySgx(
 	if len(collateral.Artifacts) == 0 ||
 		len(collateral.Artifacts[0].Events) == 0 ||
 		collateral.Artifacts[0].Events[0].IntelCollateral == nil {
-		log.Warnf("Could not find SGX collateral")
-		result.Summary.Fail(ar.CollateralNotPresent)
+		result.Summary.Fail(ar.CollateralNotPresent, errors.New("no SGX collateral present"))
 		return result
 	}
 	intelCollateralRaw := collateral.Artifacts[0].Events[0].IntelCollateral
 	intelCollateral, err := ParseCollateral(intelCollateralRaw)
 	if err != nil {
-		log.Warnf("Could not parse SGX collateral")
-		result.Summary.Fail(ar.ParseCollateral)
+		result.Summary.Fail(ar.ParseCollateral, err)
 		return result
 	}
 
 	// Extract quote PCK certificate chain. Currently only support for QECertDataType 5
-	log.Debugf("Retrieving certificate chain from quote")
+	log.Tracef("Retrieving certificate chain from quote")
 	var quoteCerts SgxCertificates
 	if sgxQuote.QuoteSignatureData.QECertDataType == 5 {
 		quoteCerts, err = ParseCertificates(sgxQuote.QuoteSignatureData.QECertData, true)
 		if err != nil {
-			log.Warnf("Failed to parse certificate chain from QECertData: %v", err)
-			result.Summary.Fail(ar.ParseCert)
+			result.Summary.Fail(ar.ParseCert,
+				fmt.Errorf("failed to parse certificate chain from QECertData: %w", err))
 			return result
 		}
 	} else {
-		log.Warnf("QECertDataType not supported: %v", sgxQuote.QuoteSignatureData.QECertDataType)
-		result.Summary.Fail(ar.ParseCert)
+		result.Summary.Fail(ar.ParseCert, fmt.Errorf("QECertDataType %v not supported",
+			sgxQuote.QuoteSignatureData.QECertDataType))
 		return result
 	}
 
 	// Check that root CA from PCK cert chain is present in quote
 	if quoteCerts.RootCACert == nil {
-		log.Warnf("root cert is null")
-		result.Summary.Fail(ar.ParseCA)
+		result.Summary.Fail(ar.ParseCA, errors.New("quote does not contain root CA certificate"))
 		return result
 	}
 
@@ -164,8 +159,8 @@ func VerifySgx(
 	// Parse and verify PCK certificate extensions
 	sgxExtensions, err := ParseSGXExtensions(quoteCerts.PCKCert.Extensions[SGX_EXTENSION_INDEX].Value[4:]) // skip the first value (not relevant)
 	if err != nil {
-		log.Warnf("failed to parse SGX Extensions from PCK Certificate: %v", err)
-		result.Summary.Fail(ar.ParseExtensions)
+		result.Summary.Fail(ar.ParseExtensions,
+			fmt.Errorf("failed to parse SGX extensions from PCK certificate: %w", err))
 		return result
 	}
 
@@ -176,7 +171,6 @@ func VerifySgx(
 		intelCollateral.TcbInfoIntermediateCert, intelCollateral.TcbInfoRootCert,
 		sgxExtensions, [16]byte{}, ar.SGX_QUOTE_TYPE, policy.AcceptedTcbStatuses)
 	if result.SgxResult.TcbInfoCheck.Summary.Status != ar.StatusSuccess {
-		log.Warnf("Failed to verify TCB info structure")
 		result.Summary.Fail(ar.VerifyTcbInfo)
 		success = false
 	}
@@ -208,8 +202,7 @@ func VerifySgx(
 	err = VerifySgxQuoteBody(&sgxQuote.ISVEnclaveReport, &intelCollateral.TcbInfo, &sgxExtensions,
 		&sgxReferenceValue, policy, result)
 	if err != nil {
-		log.Warnf("Failed to verify SGX Report Body: %v", err)
-		result.Summary.Fail(ar.VerifyMeasurement)
+		result.Summary.Fail(ar.VerifyMeasurement, err)
 		success = false
 	}
 
@@ -321,7 +314,7 @@ func VerifySgxQuoteBody(body *EnclaveReportBody, tcbInfo *pcs.TdxTcbInfo,
 				PackageUrl: refval.PackageUrl,
 				HashAlg:    crypto.SHA256.String(),
 			})
-		log.Debugf("Successfully verified MRENCLAVE (%q)", hex.EncodeToString(refval.GetHash(crypto.SHA256)))
+		log.Debugf("Successfully verified MRENCLAVE %x", refval.GetHash(crypto.SHA256))
 	}
 
 	// check MRSIGNER (always run, regardless of MRENCLAVE outcome)
@@ -341,7 +334,7 @@ func VerifySgxQuoteBody(body *EnclaveReportBody, tcbInfo *pcs.TdxTcbInfo,
 		errs = append(errs, fmt.Errorf("MRSIGNER mismatch. Expected: %v, Got: %v",
 			hex.EncodeToString(sgxReferencePolicy.MrSigner), hex.EncodeToString(body.MRSIGNER[:])))
 	} else {
-		log.Debugf("Successfully verified MRSIGNER (%q)", sgxReferencePolicy.MrSigner)
+		log.Debugf("Successfully verified MRSIGNER %x", sgxReferencePolicy.MrSigner)
 	}
 
 	// Check CPUSVN

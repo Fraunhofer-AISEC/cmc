@@ -172,7 +172,7 @@ func TestClientCertificateCas(t *testing.T) {
 	s := &Server{auth: c.auth}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.authorize(endpoint, r, nil); err != nil {
-			s.writeAuthError(w, endpoint, err)
+			s.writeAuthError(w, r, endpoint, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

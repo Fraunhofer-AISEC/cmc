@@ -308,7 +308,7 @@ func VerifyCertChain(certs []*x509.Certificate, cas []*x509.Certificate, ekus []
 
 	leafCert := certs[0]
 
-	log.Debugf("Verifying cert %v", leafCert.Subject.CommonName)
+	log.Tracef("Verifying cert %v", leafCert.Subject.CommonName)
 
 	intermediates := x509.NewCertPool()
 	for _, cert := range certs[1:] {
@@ -321,7 +321,7 @@ func VerifyCertChain(certs []*x509.Certificate, cas []*x509.Certificate, ekus []
 		rootCns = append(rootCns, ca.Subject.CommonName)
 		roots.AddCert(ca)
 	}
-	log.Debugf("Verifying against root CAS: %v", strings.Join(rootCns, ","))
+	log.Tracef("Verifying against root CAS: %v", strings.Join(rootCns, ","))
 
 	opts := x509.VerifyOptions{
 		Intermediates: intermediates,

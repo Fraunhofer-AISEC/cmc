@@ -64,13 +64,13 @@ func handleIncoming(conn net.Conn, cmc *c.Cmc) {
 
 	payload, reqType, err := api.Receive(conn)
 	if err != nil {
-		log.Errorf("Failed to receive: %v", err)
+		log.Warnf("Failed to receive: %v", err)
 		return
 	}
 
 	s, err := ar.DetectSerialization(payload)
 	if err != nil {
-		log.Errorf("Failed to detect serialization of request: %v", err)
+		log.Warnf("Failed to detect serialization of request: %v", err)
 		return
 	}
 	log.Tracef("Detected request serialization: %v", s.String())
@@ -172,7 +172,7 @@ func verify(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 		return
 	}
 
-	log.Debugf("verifying attestation report from peer %q", req.Peer)
+	log.Debugf("Verifying attestation report from peer %q", req.Peer)
 
 	// Verify attestation report
 	result := verifier.Verify(req.Report, req.Nonce, verifier.VerifyOptions{
@@ -225,7 +225,6 @@ func measure(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 		return
 	}
 
-	log.Debug("Measurer: recording measurement")
 	var success bool
 	err = m.Measure(&req.Event, s, cmc.Attestation.Containers.Log, cmc.Attestation.Containers.TrustAnchor)
 	if err != nil {
@@ -416,13 +415,11 @@ func fetchPeerCache(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) 
 		return
 	}
 
-	log.Debug("Collecting peer cache")
 	resp := api.PeerCacheResponse{
 		Version: api.GetVersion(),
 		Cache:   cmc.PeerCache.GetKeys(req.Peer),
 	}
-
-	log.Tracef("Collected peer cache with %v elements", len(resp.Cache))
+	log.Debugf("Collected %v peer cache items for peer %q", len(resp.Cache), req.Peer)
 
 	data, err := s.Marshal(&resp)
 	if err != nil {
@@ -460,8 +457,6 @@ func updateCerts(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 		sendError(conn, s, "%v", err)
 		return
 	}
-
-	log.Debugf("Updating certs")
 
 	err = c.UpdateCerts(cmc)
 	if err != nil {
@@ -511,8 +506,6 @@ func updateMetadata(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) 
 		sendError(conn, s, "%v", err)
 		return
 	}
-
-	log.Debugf("Updating metadata")
 
 	err = c.UpdateMetadata(cmc)
 	if err != nil {

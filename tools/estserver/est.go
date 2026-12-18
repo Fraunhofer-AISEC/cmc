@@ -51,7 +51,7 @@ func (s *Server) handleCacerts(w http.ResponseWriter, req *http.Request) {
 
 	body, err := est.EncodePkcs7CertsOnly(s.estCaChain)
 	if err != nil {
-		writeHttpError(w, http.StatusInternalServerError, "Failed to encode PKCS7 certs-only: %v", err)
+		writeHttpError(w, req, http.StatusInternalServerError, "Failed to encode PKCS7 certs-only: %v", err)
 		return
 	}
 	encoded := est.EncodeBase64(body)
@@ -76,7 +76,7 @@ func (s *Server) handleCsrattrs(w http.ResponseWriter, req *http.Request) {
 	// CsrAttrs ::= SEQUENCE OF AttrOrOID, the attestation attribute OID requests evidence
 	body, err := asn1.Marshal([]asn1.ObjectIdentifier{est.OidAttestation})
 	if err != nil {
-		writeHttpError(w, http.StatusInternalServerError, "Failed to marshal CSR attributes: %v", err)
+		writeHttpError(w, req, http.StatusInternalServerError, "Failed to marshal CSR attributes: %v", err)
 		return
 	}
 
@@ -103,32 +103,31 @@ func (s *Server) handleEnroll(w http.ResponseWriter, req *http.Request, endpoint
 	// Check content type pkcs10 CSR
 	t, _, err := mime.ParseMediaType(req.Header.Get(internal.HttpContentTypeHeader))
 	if err != nil {
-		writeHttpError(w, http.StatusUnsupportedMediaType, "failed to parse media type %s: %v",
+		writeHttpError(w, req, http.StatusUnsupportedMediaType, "failed to parse media type %s: %v",
 			internal.HttpContentTypeHeader, err)
 		return
 	}
 	if !strings.HasPrefix(t, est.MimeTypePKCS10) {
-		writeHttpError(w, http.StatusUnsupportedMediaType, "invalid %s %s, must begin with %s", internal.HttpContentTypeHeader,
+		writeHttpError(w, req, http.StatusUnsupportedMediaType, "invalid %s %s, must begin with %s", internal.HttpContentTypeHeader,
 			t, est.MimeTypePKCS10)
 		return
 	}
 
 	csr, err := est.ParsePkcs10Csr(req.Body)
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "Failed to parse CSR: %v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "Failed to parse CSR: %v", err)
 		return
 	}
 
 	att, err := est.ParseCsrAttestation(csr)
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "Failed to parse CSR attestation: %v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "Failed to parse CSR attestation: %v", err)
 		return
 	}
 
 	var attest attestFunc
 	if att != nil && att.Report != nil {
 		attest = func() (*ar.AttestationResult, error) {
-			log.Tracef("Verifying attestation report against %v metadata CAs", len(s.rootCas))
 			return s.verifyAttestationReport(csr, att.Report)
 		}
 	}
@@ -139,14 +138,14 @@ func (s *Server) handleEnroll(w http.ResponseWriter, req *http.Request, endpoint
 		attestResult, err = s.authorize(endpoint, req, attest)
 	}
 	if err != nil {
-		s.writeAuthError(w, endpoint, err)
+		s.writeAuthError(w, req, endpoint, err)
 		return
 	}
 
 	// RFC 7030 4.2.2: subject and SANs must be identical to the certificate being renewed
 	if endpoint == est.ReenrollEndpoint {
 		if err := matchCertNames(csr, req.TLS.VerifiedChains[0][0]); err != nil {
-			writeHttpError(w, http.StatusForbidden, "CSR does not match client certificate: %v", err)
+			writeHttpError(w, req, http.StatusForbidden, "CSR does not match client certificate: %v", err)
 			return
 		}
 	}
@@ -154,7 +153,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, req *http.Request, endpoint
 	// TPM key evidence is verified regardless of the authentication methods
 	if att != nil && att.TpmCertify != nil {
 		if err := s.verifyTpmKey(csr, att, attestResult); err != nil {
-			writeHttpError(w, http.StatusForbidden, "Failed to verify TPM key evidence: %v", err)
+			writeHttpError(w, req, http.StatusForbidden, "Failed to verify TPM key evidence: %v", err)
 			return
 		}
 	}
@@ -162,18 +161,19 @@ func (s *Server) handleEnroll(w http.ResponseWriter, req *http.Request, endpoint
 	cert, err := enrollCert(csr, s.estCaKey, s.estCaChain[0], s.namingPolicy, attestResult,
 		s.certValidity, tlsProfile(s.certPolicies.FromResult(attestResult)))
 	if err != nil {
-		writeEnrollError(w, err)
+		writeEnrollError(w, req, err)
 		return
 	}
 
 	body, err := est.EncodePkcs7CertsOnly([]*x509.Certificate{cert})
 	if err != nil {
-		writeHttpError(w, http.StatusInternalServerError, "Failed to encode PKCS7 certs-only: %v", err)
+		writeHttpError(w, req, http.StatusInternalServerError, "Failed to encode PKCS7 certs-only: %v", err)
 		return
 	}
 	encoded := est.EncodeBase64(body)
 
-	log.Debugf("Enrolled cert %v", cert.Subject.CommonName)
+	log.Infof("Issued certificate CN=%v via %v to %v", cert.Subject.CommonName, endpoint,
+		req.RemoteAddr)
 
 	sendResponse(w, est.MimeTypePKCS7CertsOnly, internal.HttpEncodingTypeBase64, encoded)
 }
@@ -234,7 +234,7 @@ func (s *Server) handleTpmActivateEnroll(w http.ResponseWriter, req *http.Reques
 	}
 
 	if _, err := s.authorize(est.TpmActivateEnrollEndpoint, req, nil); err != nil {
-		s.writeAuthError(w, est.TpmActivateEnrollEndpoint, err)
+		s.writeAuthError(w, req, est.TpmActivateEnrollEndpoint, err)
 		return
 	}
 
@@ -264,19 +264,19 @@ func (s *Server) handleTpmActivateEnroll(w http.ResponseWriter, req *http.Reques
 		req.Header.Get(internal.HttpContentTypeHeader),
 	)
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "Failed to decode multipart: %v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "Failed to decode multipart: %v", err)
 		return
 	}
 
 	err = provision.VerifyEk(ekPubPkix, ekCertDer, tpmInfo, ekCertUrl, s.tpmConf.DbPath, s.tpmConf.VerifyEkCert)
 	if err != nil {
-		writeHttpError(w, http.StatusForbidden, "Failed to verify EK: %v", err)
+		writeHttpError(w, req, http.StatusForbidden, "Failed to verify EK: %v", err)
 		return
 	}
 
 	ekPub, err := x509.ParsePKIXPublicKey(ekPubPkix)
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "failed to parse PKIX public key: %v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "failed to parse PKIX public key: %v", err)
 		return
 	}
 
@@ -295,14 +295,14 @@ func (s *Server) handleTpmActivateEnroll(w http.ResponseWriter, req *http.Reques
 	// AK is a restricted, fixedTPM, fixedParent key
 	secret, encryptedCredentials, err := params.Generate()
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "failed to generate AK credentials: %v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "failed to generate AK credentials: %v", err)
 		return
 	}
 
 	// Verify that activated AK is actually the certificate public key
 	err = provision.VerifyTpmCsr(akPublic, csr)
 	if err != nil {
-		writeHttpError(w, http.StatusForbidden, "failed to verify AK: %v", err)
+		writeHttpError(w, req, http.StatusForbidden, "failed to verify AK: %v", err)
 		return
 	}
 
@@ -310,14 +310,14 @@ func (s *Server) handleTpmActivateEnroll(w http.ResponseWriter, req *http.Reques
 	cert, err := enrollCert(csr, s.estCaKey, s.estCaChain[0], s.namingPolicy, nil, s.certValidity,
 		akProfile)
 	if err != nil {
-		writeEnrollError(w, err)
+		writeEnrollError(w, req, err)
 		return
 	}
 
 	pkcs7.ContentEncryptionAlgorithm = pkcs7.EncryptionAlgorithmAES256GCM
 	encryptedCert, err := pkcs7.EncryptUsingPSK(cert.Raw, secret)
 	if err != nil {
-		writeHttpError(w, http.StatusInternalServerError, "Failed to encrypt using PSK: %v", err)
+		writeHttpError(w, req, http.StatusInternalServerError, "Failed to encrypt using PSK: %v", err)
 		return
 	}
 
@@ -329,9 +329,12 @@ func (s *Server) handleTpmActivateEnroll(w http.ResponseWriter, req *http.Reques
 		},
 	)
 	if err != nil {
-		writeHttpError(w, http.StatusInternalServerError, "Failed to encode multipart: %v", err)
+		writeHttpError(w, req, http.StatusInternalServerError, "Failed to encode multipart: %v", err)
 		return
 	}
+
+	log.Infof("Issued certificate CN=%v via %v to %v", cert.Subject.CommonName,
+		est.TpmActivateEnrollEndpoint, req.RemoteAddr)
 
 	sendResponse(w, contentType, "", payload.Bytes())
 }
@@ -356,12 +359,12 @@ func tlsProfile(policies []x509.OID) certProfile {
 var errNamingPolicy = errors.New("naming policy rejected enrollment")
 
 // writeEnrollError responds 403 if the naming policy rejected the request and 500 otherwise
-func writeEnrollError(w http.ResponseWriter, err error) {
+func writeEnrollError(w http.ResponseWriter, req *http.Request, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, errNamingPolicy) {
 		status = http.StatusForbidden
 	}
-	writeHttpError(w, status, "Failed to enroll certificate: %v", err)
+	writeHttpError(w, req, status, "Failed to enroll certificate: %v", err)
 }
 
 // enrollCert generates a new certificate from a CSR signed by the CA. The naming policy determines
