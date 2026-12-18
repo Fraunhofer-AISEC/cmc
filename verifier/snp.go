@@ -384,10 +384,10 @@ func verifySnpTcb(codeName string, s snpreport, v ar.SnpTcb) ar.TcbCheck {
 			Measured: []int{int(ucode)},
 		},
 	}
-	ok := r.Bl.Success && r.Tee.Success && r.Snp.Success && r.Ucode.Success
+	ok := r.Fmc.Success && r.Bl.Success && r.Tee.Success && r.Snp.Success && r.Ucode.Success
 	if !ok {
-		log.Warnf("SNP TCB check failed: BL: %v, TEE: %v, SNP: %v, UCODE: %v",
-			r.Bl.Success, r.Tee.Success, r.Snp.Success, r.Ucode.Success)
+		log.Warnf("SNP TCB check failed: FMC: %v, BL: %v, TEE: %v, SNP: %v, UCODE: %v",
+			r.Fmc.Success, r.Bl.Success, r.Tee.Success, r.Snp.Success, r.Ucode.Success)
 	}
 	r.Summary.Status = ar.StatusFromBool(ok)
 

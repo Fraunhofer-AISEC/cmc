@@ -739,6 +739,38 @@ func Test_verifySnpReportedTcb(t *testing.T) {
 	}
 }
 
+func Test_verifySnpTcb(t *testing.T) {
+	reportTcb := ar.SnpTcb{Fmc: 1, Bl: 2, Tee: 3, Snp: 4, Ucode: 5}
+	packed := ar.PackSnpTcb("Turin", reportTcb)
+	report := snpreport{
+		CurrentTcb:   packed,
+		CommittedTcb: packed,
+		LaunchTcb:    packed,
+		ReportedTcb:  packed,
+	}
+
+	tests := []struct {
+		name string
+		ref  ar.SnpTcb
+		want bool
+	}{
+		{"Valid", reportTcb, true},
+		{"Fmc too low", ar.SnpTcb{Fmc: 2, Bl: 2, Tee: 3, Snp: 4, Ucode: 5}, false},
+		{"Bl too low", ar.SnpTcb{Fmc: 1, Bl: 3, Tee: 3, Snp: 4, Ucode: 5}, false},
+		{"Tee too low", ar.SnpTcb{Fmc: 1, Bl: 2, Tee: 4, Snp: 4, Ucode: 5}, false},
+		{"Snp too low", ar.SnpTcb{Fmc: 1, Bl: 2, Tee: 3, Snp: 5, Ucode: 5}, false},
+		{"Ucode too low", ar.SnpTcb{Fmc: 1, Bl: 2, Tee: 3, Snp: 4, Ucode: 6}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := verifySnpTcb("Turin", report, tt.ref)
+			if got := r.Summary.Status == ar.StatusSuccess; got != tt.want {
+				t.Errorf("verifySnpTcb() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_checkMinVersion(t *testing.T) {
 	type args struct {
 		version []uint8
