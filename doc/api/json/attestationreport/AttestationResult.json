@@ -1958,6 +1958,9 @@
         },
         "tcbLevelResult": {
           "$ref": "#/$defs/TcbLevelResult"
+        },
+        "tdxModule": {
+          "$ref": "#/$defs/TdxModuleResult"
         }
       },
       "type": "object"
@@ -2005,6 +2008,32 @@
       },
       "type": "object"
     },
+    "TdxModuleResult": {
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/Result"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mrsigner": {
+          "$ref": "#/$defs/Result"
+        },
+        "attributes": {
+          "$ref": "#/$defs/Result"
+        },
+        "isvSvn": {
+          "$ref": "#/$defs/Result"
+        },
+        "status": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "TdxResult": {
       "properties": {
         "quoteVersionMatch": {
@@ -2018,9 +2047,6 @@
         },
         "tdAttributesCheck": {
           "$ref": "#/$defs/TdAttributesCheck"
-        },
-        "seamAttributesCheck": {
-          "$ref": "#/$defs/Result"
         },
         "xfamCheck": {
           "$ref": "#/$defs/Result"

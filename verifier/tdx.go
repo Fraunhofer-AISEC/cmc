@@ -26,7 +26,6 @@ import (
 
 	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
 	"github.com/Fraunhofer-AISEC/cmc/internal"
-	"github.com/google/go-tdx-guest/pcs"
 )
 
 const NUM_TDX_MRS = 6
@@ -46,7 +45,7 @@ type TdxReportBody struct {
 	TeeTcbSvn      [16]byte // Describes the TCB of TDX
 	MrSeam         [48]byte // Measurement of the TDX Module
 	MrSignerSeam   [48]byte // Zero for the Intel TDX Module.
-	SeamAttributes [8]byte  // Must be zero for TDX 1.0
+	SeamAttributes [8]byte
 	TdAttributes   [8]byte
 	XFAM           [8]byte
 	MrTd           [48]byte // Measurements of the initial contents of the TD
@@ -176,7 +175,7 @@ func VerifyTdx(
 	result.TdxResult.TcbInfoCheck = ValidateTcbInfo(
 		&intelCollateral.TcbInfo, intelCollateralRaw.TcbInfo,
 		intelCollateral.TcbInfoIntermediateCert, intelCollateral.TcbInfoRootCert,
-		sgxExtensions, tdxQuote.QuoteBody.TeeTcbSvn, ar.TDX_QUOTE_TYPE,
+		sgxExtensions, &tdxQuote.QuoteBody,
 		policy.AcceptedTcbStatuses)
 	if result.TdxResult.TcbInfoCheck.Summary.Status != ar.StatusSuccess {
 		result.Summary.Fail(ar.VerifyTcbInfo)
@@ -211,7 +210,7 @@ func VerifyTdx(
 	result.TdxResult.MrMatch = mrResults
 	result.Artifacts = append(result.Artifacts, detailedResults...)
 
-	tdIdResults, okTdId := verifyTdxTdId(&tdxQuote.QuoteBody, &policy.TdId, &intelCollateral.TcbInfo)
+	tdIdResults, okTdId := verifyTdxTdId(&tdxQuote.QuoteBody, &policy.TdId)
 	if !okTdId {
 		result.Summary.Status = ar.StatusFail
 	}
@@ -224,13 +223,6 @@ func VerifyTdx(
 			result.TdxResult.XfamCheck.Details)
 	}
 	result.Summary.Status = result.Summary.Status.Worse(result.TdxResult.XfamCheck.Status)
-
-	result.TdxResult.SeamAttributesCheck = verifyTdxSeamAttributes(tdxQuote.QuoteBody.SeamAttributes[:])
-	if result.TdxResult.SeamAttributesCheck.Status != ar.StatusSuccess {
-		log.Warnf("TDX SEAM attributes check failed: expected %v, got %v",
-			result.TdxResult.SeamAttributesCheck.Expected, result.TdxResult.SeamAttributesCheck.Got)
-	}
-	result.Summary.Status = result.Summary.Status.Worse(result.TdxResult.SeamAttributesCheck.Status)
 
 	// Verify Quote Body values against reference TDX policy
 	var okTdAttr bool
@@ -706,7 +698,7 @@ func replayCcel(idx int, artifacts []ar.Artifact, refs []ar.Component,
 	return replayed, results, allMatched
 }
 
-func verifyTdxTdId(report *TdxReportBody, refTdId *ar.TDId, tcbInfo *pcs.TdxTcbInfo) ([]ar.DigestResult, bool) {
+func verifyTdxTdId(report *TdxReportBody, refTdId *ar.TDId) ([]ar.DigestResult, bool) {
 
 	tdIdSuccess := true
 	results := make([]ar.DigestResult, 0, 3)
@@ -779,29 +771,6 @@ func verifyTdxTdId(report *TdxReportBody, refTdId *ar.TDId, tcbInfo *pcs.TdxTcbI
 		})
 	}
 
-	// Verify MRSIGNERSEAM
-	success = bytes.Equal(tcbInfo.TcbInfo.TdxModule.Mrsigner.Bytes, report.MrSignerSeam[:])
-	results = append(results, ar.DigestResult{
-		Type:     ar.DigestTypeFromBool(success, ar.TYPE_DIGEST_REFERENCE_VALUE),
-		Name:     "MRSIGNERSEAM",
-		Digest:   tcbInfo.TcbInfo.TdxModule.Mrsigner.Bytes,
-		Success:  success,
-		Launched: success,
-		HashAlg:  crypto.SHA384.String(),
-	})
-	if !success {
-		// Also add the measurement to the result for comparison against the reference value
-		tdIdSuccess = false
-		results = append(results, ar.DigestResult{
-			Type:     ar.TYPE_DIGEST_MEASUREMENT,
-			Name:     "MRSIGNERSEAM",
-			Digest:   report.MrSignerSeam[:],
-			Success:  false,
-			Launched: true,
-			HashAlg:  crypto.SHA384.String(),
-		})
-	}
-
 	// Each failed reference value is directly followed by the measurement it was compared with
 	for i := 1; i < len(results); i++ {
 		if results[i].Type == ar.TYPE_DIGEST_MEASUREMENT {
@@ -864,19 +833,6 @@ func verifyTdxXfam(measured []byte, references []ar.HexByte, ignoreMask []byte) 
 	}
 
 	return result
-}
-
-func verifyTdxSeamAttributes(measured []byte) ar.Result {
-
-	// Intel TDX DCAP Quote Generation Library and Quote Verification Library p38:
-	// SeamAttributes must be zero for Intel TDX 1.0
-	refAttributes := make([]byte, 8)
-	success := bytes.Equal(measured, refAttributes)
-	return ar.Result{
-		Status:   ar.StatusFromBool(success),
-		Got:      hex.EncodeToString(measured),
-		Expected: hex.EncodeToString(refAttributes),
-	}
 }
 
 func verifyTdxTdAttributes(measuredAttributes [8]byte, refTdAttributes *ar.TDAttributes) (ar.TdAttributesCheck, bool) {
