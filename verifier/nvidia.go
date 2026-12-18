@@ -605,7 +605,7 @@ func VerifyNvidia(
 	log.Debug("Verifying NVIDIA measurements")
 
 	result := &ar.MeasurementResult{
-		Type:         "Nvidia Result",
+		Type:         ar.TYPE_RESULT_NVIDIA,
 		NvidiaResult: &ar.NvidiaResult{},
 	}
 	nvidiaResult := result.NvidiaResult
