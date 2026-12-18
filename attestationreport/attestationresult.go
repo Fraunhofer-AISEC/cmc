@@ -26,7 +26,7 @@ import (
 
 // The attestation result version
 const (
-	resultVersion = "3.8.0"
+	resultVersion = "3.9.0"
 )
 
 func GetResultVersion() string {
@@ -277,13 +277,12 @@ type SgxResult struct {
 }
 
 type TdxResult struct {
-	VersionMatch        Result            `json:"quoteVersionMatch" cbor:"0,keyasint"`
-	TcbInfoCheck        TcbInfoResult     `json:"tcbInfoCheck" cbor:"1,keyasint"`
-	QeReportCheck       QeReportResult    `json:"qeReportCheck" cbor:"2,keyasint"`
-	TdAttributesCheck   TdAttributesCheck `json:"tdAttributesCheck" cbor:"3,keyasint"`
-	SeamAttributesCheck Result            `json:"seamAttributesCheck" cbor:"4,keyasint"`
-	XfamCheck           Result            `json:"xfamCheck" cbor:"5,keyasint"`
-	MrMatch             []DigestResult    `json:"mrMatch" cbor:"6,keyasint"`
+	VersionMatch      Result            `json:"quoteVersionMatch" cbor:"0,keyasint"`
+	TcbInfoCheck      TcbInfoResult     `json:"tcbInfoCheck" cbor:"1,keyasint"`
+	QeReportCheck     QeReportResult    `json:"qeReportCheck" cbor:"2,keyasint"`
+	TdAttributesCheck TdAttributesCheck `json:"tdAttributesCheck" cbor:"3,keyasint"`
+	XfamCheck         Result            `json:"xfamCheck" cbor:"4,keyasint"`
+	MrMatch           []DigestResult    `json:"mrMatch" cbor:"5,keyasint"`
 }
 
 type QeReportResult struct {
@@ -303,6 +302,20 @@ type TcbInfoResult struct {
 	Id       Result         `json:"id" cbor:"1,keyasint"`
 	Version  Result         `json:"version" cbor:"2,keyasint"`
 	TcbLevel TcbLevelResult `json:"tcbLevelResult" cbor:"3,keyasint"`
+	// TdxModule is only set for TDX
+	TdxModule *TdxModuleResult `json:"tdxModule,omitempty" cbor:"4,keyasint,omitempty"`
+}
+
+// TdxModuleResult is the appraisal of the TDX module against the TCB info. Id, IsvSvn, Status
+// and Date are only set for TDX modules with major version > 0, which have a module identity
+type TdxModuleResult struct {
+	Summary    Result `json:"summary" cbor:"0,keyasint"`
+	Id         string `json:"id,omitempty" cbor:"1,keyasint,omitempty"`
+	MrSigner   Result `json:"mrsigner" cbor:"2,keyasint"`
+	Attributes Result `json:"attributes" cbor:"3,keyasint"`
+	IsvSvn     Result `json:"isvSvn" cbor:"4,keyasint"`
+	Status     string `json:"status,omitempty" cbor:"5,keyasint,omitempty"`
+	Date       string `json:"date,omitempty" cbor:"6,keyasint,omitempty"`
 }
 
 type TcbLevelResult struct {
@@ -663,6 +676,8 @@ const (
 	MultipleImageDescriptions   ErrorCode = 95
 	MultipleCompanyDescriptions ErrorCode = 96
 	MultipleOmspResponses       ErrorCode = 97
+	TdxModuleMismatch           ErrorCode = 98
+	TcbStatusNotAccepted        ErrorCode = 99
 )
 
 func (e ErrorCode) String() string {
@@ -861,6 +876,10 @@ func (e ErrorCode) String() string {
 		return fmt.Sprintf("%v (Multiple image descriptions)", int(e))
 	case MultipleCompanyDescriptions:
 		return fmt.Sprintf("%v (Multiple company descriptions)", int(e))
+	case TdxModuleMismatch:
+		return fmt.Sprintf("%v (TDX module mismatch error)", int(e))
+	case TcbStatusNotAccepted:
+		return fmt.Sprintf("%v (TCB status not accepted error)", int(e))
 	case MultipleOmspResponses:
 		return fmt.Sprintf("%v (Multiple OMSP responses for the same server)", int(e))
 	default:
@@ -1031,6 +1050,22 @@ func (r *TcbInfoResult) PrintErr(format string, args ...interface{}) {
 	r.Id.PrintErr("%v ID", prefix)
 	r.Version.PrintErr("%v version", prefix)
 	r.TcbLevel.PrintErr("%v TCB level", prefix)
+	if r.TdxModule != nil {
+		r.TdxModule.PrintErr("%v TDX module", prefix)
+	}
+}
+
+func (r *TdxModuleResult) PrintErr(format string, args ...interface{}) {
+	if r.Summary.Status == StatusSuccess {
+		return
+	}
+	r.Summary.PrintErr(format, args...)
+	prefix := fmt.Sprintf(format, args...)
+	r.MrSigner.PrintErr("%v MRSIGNERSEAM", prefix)
+	r.Attributes.PrintErr("%v SEAM attributes", prefix)
+	if r.Id != "" {
+		r.IsvSvn.PrintErr("%v %v ISV SVN", prefix, r.Id)
+	}
 }
 
 func (r *QeReportResult) PrintErr(format string, args ...interface{}) {
@@ -1114,7 +1149,6 @@ func (r *TdxResult) PrintErr() {
 	r.TcbInfoCheck.PrintErr("TDX TCB info check")
 	r.QeReportCheck.PrintErr("TDX QE report check")
 	r.TdAttributesCheck.PrintErr("TDX TD attribute")
-	r.SeamAttributesCheck.PrintErr("TDX SEAM attributes check")
 	r.XfamCheck.PrintErr("TDX XFAM check")
 	for _, m := range r.MrMatch {
 		if !m.Success {

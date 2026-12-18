@@ -169,7 +169,7 @@ func VerifySgx(
 	result.SgxResult.TcbInfoCheck = ValidateTcbInfo(
 		&intelCollateral.TcbInfo, intelCollateralRaw.TcbInfo,
 		intelCollateral.TcbInfoIntermediateCert, intelCollateral.TcbInfoRootCert,
-		sgxExtensions, [16]byte{}, ar.SGX_QUOTE_TYPE, policy.AcceptedTcbStatuses)
+		sgxExtensions, nil, policy.AcceptedTcbStatuses)
 	if result.SgxResult.TcbInfoCheck.Summary.Status != ar.StatusSuccess {
 		result.Summary.Fail(ar.VerifyTcbInfo)
 		success = false

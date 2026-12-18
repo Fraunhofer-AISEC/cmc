@@ -626,10 +626,11 @@ func extractTbsArea(elem []byte, key string) ([]byte, error) {
 	return tbs, nil
 }
 
-// teeTcbSvn is only required for TDX (from TdxReportBody)
+// ValidateTcbInfo verifies the TCB info and appraises the platform TCB level. For TDX, tdxBody
+// must be the quote body, which additionally appraises the TDX module. For SGX, tdxBody is nil
 func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 	signingCert, caCert *x509.Certificate,
-	sgxExtensions SGXExtensionsValue, teeTcbSvn [16]byte, quoteType ar.IntelQuoteType,
+	sgxExtensions SGXExtensionsValue, tdxBody *TdxReportBody,
 	acceptedTcbStatuses []string,
 ) ar.TcbInfoResult {
 
@@ -700,76 +701,74 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 	}
 	log.Tracef("Successfully verified TCB info PCE ID (%v)", tcbInfo.TcbInfo.PceID)
 
-	// Checking TCB level: https://api.portal.trustedservices.intel.com/content/documentation.html
+	// TDX modules with major version > 0 are appraised via their module identity, their SVNs
+	// (TEE TCB SVN index 0 and 1) are then excluded from the platform TCB level comparison
+	tdxCompStart := 0
+	if tdxBody != nil {
+		var errCode ar.ErrorCode
+		result.TdxModule, errCode = validateTdxModule(&tcbInfo.TcbInfo, tdxBody, acceptedTcbStatuses)
+		if errCode != ar.NotSpecified {
+			result.Summary.Fail(errCode)
+			return result
+		}
+		if tdxBody.TeeTcbSvn[1] > 0 {
+			tdxCompStart = 2
+		}
+	}
+
+	// Select the first (highest) TCB level the platform SVNs are higher or equal to:
+	// https://api.portal.trustedservices.intel.com/content/documentation.html
 	log.Tracef("Checking %v TCB info levels", len(tcbInfo.TcbInfo.TcbLevels))
-	tcbLevelCheck := false
-	for _, tcbLevel := range tcbInfo.TcbInfo.TcbLevels {
+	var tcbLevel *pcs.TcbLevel
+	for i := range tcbInfo.TcbInfo.TcbLevels {
+		level := &tcbInfo.TcbInfo.TcbLevels[i]
 
-		tcbLevelIteration := true
-
-		log.Tracef("Verifying against TCB level date %v, status %v", tcbLevel.TcbDate, tcbLevel.TcbStatus)
+		log.Tracef("Comparing against TCB level date %v, status %v", level.TcbDate, level.TcbStatus)
 
 		// Compare SGX TCB Comp SVNs from PCK Certificate with TCB Level
-		sgxCompResult, ok := compareSgxTcbCompSvns(sgxExtensions, tcbLevel.Tcb.SgxTcbcomponents)
-		if !ok {
-			log.Tracef("\tComparison against SGX TCB component levels not successful")
-			tcbLevelIteration = false
-		} else {
-			log.Tracef("\tSuccessfully verified SGX TCB component SVNs")
-		}
+		sgxCompResult, sgxOk := compareSgxTcbCompSvns(sgxExtensions, level.Tcb.SgxTcbcomponents)
 
 		// Compare PCESVN value
+		pceSvnOk := sgxExtensions.Tcb.Value.PceSvn.Value >= int(level.Tcb.Pcesvn)
 		pceSvnResult := ar.Result{
-			Status:   ar.StatusFail,
-			Expected: fmt.Sprintf("%v", tcbLevel.Tcb.Pcesvn),
+			Status:   ar.StatusFromBool(pceSvnOk),
+			Expected: fmt.Sprintf("%v", level.Tcb.Pcesvn),
 			Got:      fmt.Sprintf("%v", sgxExtensions.Tcb.Value.PceSvn.Value),
 		}
-		if sgxExtensions.Tcb.Value.PceSvn.Value < int(tcbLevel.Tcb.Pcesvn) {
-			log.Tracef("\tPCK cert PCE SVN (%v) lower than TCB info PCE SVN (%v)",
-				sgxExtensions.Tcb.Value.PceSvn.Value, tcbLevel.Tcb.Pcesvn)
-			tcbLevelIteration = false
-		} else {
-			log.Tracef("\tSuccessfully verified PCE SVN")
-			pceSvnResult.Status = ar.StatusSuccess
-		}
 
-		// Only TDX: Compare TEE TCB SVNs from TDX Report with TCB Level and fail if the TCB
-		// component was revoked
+		// Only TDX: Compare TEE TCB SVNs from TDX Report with TCB Level
 		var tdxCompResult []ar.Result
-		if quoteType == ar.TDX_QUOTE_TYPE {
-			tdxCompResult, ok = compareTeeTcbSvns(teeTcbSvn, tcbLevel.Tcb.TdxTcbcomponents)
-			if !ok {
-				log.Tracef("\tComparison against TDX TCB component levels not successful")
-				tcbLevelIteration = false
-			} else {
-				log.Tracef("\tSuccessfully verified quote TEE TCB component SVNs")
-			}
-		}
-
-		// Check the revocation status of the component
-		if !statusAccepted(tcbLevel.TcbStatus, acceptedTcbStatuses) {
-			tcbLevelIteration = false
+		tdxOk := true
+		if tdxBody != nil {
+			tdxCompResult, tdxOk = compareTeeTcbSvns(tdxBody.TeeTcbSvn, level.Tcb.TdxTcbcomponents,
+				tdxCompStart)
 		}
 
 		result.TcbLevel = ar.TcbLevelResult{
-			Date:          tcbLevel.TcbDate,
-			Status:        string(tcbLevel.TcbStatus),
+			Date:          level.TcbDate,
+			Status:        string(level.TcbStatus),
 			SgxComponents: sgxCompResult,
 			PceSvn:        pceSvnResult,
 			TdxComponents: tdxCompResult,
 		}
 
-		if tcbLevelIteration {
-			log.Debugf("Matched TCB level date %v, status %v", tcbLevel.TcbDate, tcbLevel.TcbStatus)
-			tcbLevelCheck = true
+		if sgxOk && pceSvnOk && tdxOk {
+			tcbLevel = level
 			break
 		}
-		log.Tracef("Failed to verify against TCB level date %v", tcbLevel.TcbDate)
+		log.Tracef("\tPlatform SVNs lower than TCB level (SGX: %v, PCE: %v, TDX: %v)",
+			sgxOk, pceSvnOk, tdxOk)
 	}
-	if !tcbLevelCheck {
+	if tcbLevel == nil {
 		result.Summary.Fail(ar.TcbLevelUnsupported, fmt.Errorf(
-			"no matching TCB level with accepted status (accepted: %v) among %v TCB levels",
-			acceptedTcbStatuses, len(tcbInfo.TcbInfo.TcbLevels)))
+			"no matching TCB level among %v TCB levels", len(tcbInfo.TcbInfo.TcbLevels)))
+		return result
+	}
+	log.Debugf("Matched TCB level date %v, status %v", tcbLevel.TcbDate, tcbLevel.TcbStatus)
+
+	if !statusAccepted(tcbLevel.TcbStatus, acceptedTcbStatuses) {
+		result.Summary.Fail(ar.TcbStatusNotAccepted, fmt.Errorf(
+			"TCB level status %v not accepted (accepted: %v)", tcbLevel.TcbStatus, acceptedTcbStatuses))
 		return result
 	}
 
@@ -778,6 +777,111 @@ func ValidateTcbInfo(tcbInfo *pcs.TdxTcbInfo, tcbInfoBodyRaw []byte,
 	result.Summary.Status = ar.StatusSuccess
 
 	return result
+}
+
+// validateTdxModule verifies MRSIGNERSEAM and SEAM attributes of the quote against the TDX module
+// identity of the TCB info. For TDX modules with major version > 0, it additionally appraises the
+// TCB level of the module identity selected by the major version (TEE TCB SVN index 1) based on
+// the module SVN (TEE TCB SVN index 0)
+func validateTdxModule(tcbInfo *pcs.TcbInfo, body *TdxReportBody, acceptedTcbStatuses []string,
+) (*ar.TdxModuleResult, ar.ErrorCode) {
+
+	result := &ar.TdxModuleResult{}
+	moduleSvn := body.TeeTcbSvn[0]
+	majorVersion := body.TeeTcbSvn[1]
+
+	mrsigner := tcbInfo.TdxModule.Mrsigner.Bytes
+	attributes := tcbInfo.TdxModule.Attributes.Bytes
+	attributesMask := tcbInfo.TdxModule.AttributesMask.Bytes
+
+	var identity *pcs.TdxModuleIdentity
+	if majorVersion > 0 {
+		result.Id = fmt.Sprintf("TDX_%02X", majorVersion)
+		for i := range tcbInfo.TdxModuleIdentities {
+			if tcbInfo.TdxModuleIdentities[i].ID == result.Id {
+				identity = &tcbInfo.TdxModuleIdentities[i]
+				break
+			}
+		}
+		if identity == nil {
+			result.Summary.Fail(ar.TdxModuleMismatch, fmt.Errorf(
+				"TCB info does not contain TDX module identity %v", result.Id))
+			return result, ar.TdxModuleMismatch
+		}
+		mrsigner = identity.Mrsigner.Bytes
+		attributes = identity.Attributes.Bytes
+		attributesMask = identity.AttributesMask.Bytes
+	}
+
+	result.MrSigner = ar.Result{
+		Status:   ar.StatusFromBool(bytes.Equal(mrsigner, body.MrSignerSeam[:])),
+		Got:      hex.EncodeToString(body.MrSignerSeam[:]),
+		Expected: hex.EncodeToString(mrsigner),
+	}
+
+	result.Attributes = ar.Result{
+		Status:   ar.StatusFail,
+		Got:      hex.EncodeToString(body.SeamAttributes[:]),
+		Expected: hex.EncodeToString(attributes),
+		Details:  fmt.Sprintf("mask %v", hex.EncodeToString(attributesMask)),
+	}
+	if len(attributes) == len(body.SeamAttributes) && len(attributesMask) == len(body.SeamAttributes) {
+		attrOk := true
+		for i := range body.SeamAttributes {
+			if body.SeamAttributes[i]&attributesMask[i] != attributes[i] {
+				attrOk = false
+				break
+			}
+		}
+		result.Attributes.Status = ar.StatusFromBool(attrOk)
+	}
+
+	if result.MrSigner.Status != ar.StatusSuccess || result.Attributes.Status != ar.StatusSuccess {
+		result.Summary.Fail(ar.TdxModuleMismatch, fmt.Errorf(
+			"TDX module MRSIGNERSEAM or SEAM attributes do not match TCB info"))
+		return result, ar.TdxModuleMismatch
+	}
+
+	// TDX 1.0 modules (major version 0) do not have a module identity
+	if identity == nil {
+		result.Summary.Status = ar.StatusSuccess
+		return result, ar.NotSpecified
+	}
+
+	// Select the first (highest) module TCB level the module SVN is higher or equal to
+	result.IsvSvn = ar.Result{
+		Status: ar.StatusFail,
+		Got:    fmt.Sprintf("%v", moduleSvn),
+	}
+	var tcbLevel *pcs.TcbLevel
+	for i := range identity.TcbLevels {
+		if uint32(moduleSvn) >= identity.TcbLevels[i].Tcb.Isvsvn {
+			tcbLevel = &identity.TcbLevels[i]
+			break
+		}
+	}
+	if tcbLevel == nil {
+		result.Summary.Fail(ar.TcbLevelUnsupported, fmt.Errorf(
+			"no matching TCB level for TDX module %v SVN %v", result.Id, moduleSvn))
+		return result, ar.TcbLevelUnsupported
+	}
+	result.IsvSvn.Status = ar.StatusSuccess
+	result.IsvSvn.Expected = fmt.Sprintf("%v", tcbLevel.Tcb.Isvsvn)
+	result.Status = string(tcbLevel.TcbStatus)
+	result.Date = tcbLevel.TcbDate
+	log.Debugf("Matched TDX module %v TCB level date %v, status %v", result.Id, tcbLevel.TcbDate,
+		tcbLevel.TcbStatus)
+
+	if !statusAccepted(tcbLevel.TcbStatus, acceptedTcbStatuses) {
+		result.Summary.Fail(ar.TcbStatusNotAccepted, fmt.Errorf(
+			"TDX module %v TCB level status %v not accepted (accepted: %v)", result.Id,
+			tcbLevel.TcbStatus, acceptedTcbStatuses))
+		return result, ar.TcbStatusNotAccepted
+	}
+
+	result.Summary.Status = ar.StatusSuccess
+
+	return result, ar.NotSpecified
 }
 
 // verify QE Identity and compare the values to the QE (SGX/TDX)
@@ -981,12 +1085,13 @@ func compareSgxTcbCompSvns(sgxExtensions SGXExtensionsValue, sgxTcbComps []pcs.T
 }
 
 // helper function for verifyTcbInfo
-func compareTeeTcbSvns(teeTcbSvn [16]byte, tdxTcbComps []pcs.TcbComponent) ([]ar.Result, bool) {
+// The first start components are skipped, as they are appraised via the TDX module identity
+func compareTeeTcbSvns(teeTcbSvn [16]byte, tdxTcbComps []pcs.TcbComponent, start int) ([]ar.Result, bool) {
 	if len(tdxTcbComps) != 16 {
 		log.Warnf("\tUnexpected TDX TCB components length %v", len(tdxTcbComps))
 		return nil, false
 	}
-	// Compare all of the SVNs in TEE TCB SVN array retrieved from TD Report in Quote (from index 0 to 15)
+	// Compare the SVNs in TEE TCB SVN array retrieved from TD Report in Quote (from index start to 15)
 	// with the corresponding values of SVNs in tdxtcbcomponents array of TCB Level
 	ok := true
 	results := make([]ar.Result, 16)
@@ -998,6 +1103,11 @@ func compareTeeTcbSvns(teeTcbSvn [16]byte, tdxTcbComps []pcs.TcbComponent) ([]ar
 		}
 		if tdxTcbComps[i].Category != "" {
 			results[i].Details = fmt.Sprintf("%v: %v", tdxTcbComps[i].Category, tdxTcbComps[i].Type)
+		}
+		if i < start {
+			results[i].Expected = ""
+			results[i].Details = "appraised via TDX module identity"
+			continue
 		}
 		if teeTcbSvn[i] < tdxTcbComps[i].Svn {
 			log.Tracef("\tQuote TEE TCB SVN ID %v (%v) lower than expected TCB info SVN (%v)",

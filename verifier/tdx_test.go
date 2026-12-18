@@ -18,6 +18,7 @@ package verifier
 import (
 	"crypto/sha512"
 	"encoding/base64"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -2337,6 +2338,140 @@ func TestVerifyTdxXfam(t *testing.T) {
 			got := verifyTdxXfam(measured, tt.references, tt.ignoreMask)
 			if got.Status != tt.want {
 				t.Errorf("verifyTdxXfam() = %v, want %v (%v)", got.Status, tt.want, got.Details)
+			}
+		})
+	}
+}
+
+func TestValidateTcbInfoTdxModule(t *testing.T) {
+
+	// The test quote has TEE TCB SVN 0b0109.., i.e., TDX module major version 1 (TDX_01) with
+	// SVN 11. The TCB info classifies TDX_01 SVN >= 6 as UpToDate and SVN >= 2 as OutOfDate.
+	// The platform UpToDate level requires TDX component 0 >= 5 and component 2 >= 8. The SGX
+	// components of the PCK certificate are raised to the UpToDate level in all tests
+	upToDate := []string{string(pcs.TcbComponentStatusUpToDate)}
+	upToDateOutOfDate := []string{
+		string(pcs.TcbComponentStatusUpToDate),
+		string(pcs.TcbComponentStatusOutOfDate),
+	}
+
+	tests := []struct {
+		name         string
+		modify       func(body *TdxReportBody)
+		accepted     []string
+		wantCode     ar.ErrorCode
+		wantModuleId string
+	}{
+		{
+			name:         "Valid",
+			accepted:     upToDate,
+			wantModuleId: "TDX_01",
+		},
+		{
+			name:     "Module OutOfDate Not Accepted",
+			modify:   func(b *TdxReportBody) { b.TeeTcbSvn[0] = 5 },
+			accepted: upToDate,
+			wantCode: ar.TcbStatusNotAccepted,
+		},
+		{
+			name:         "Module OutOfDate Accepted",
+			modify:       func(b *TdxReportBody) { b.TeeTcbSvn[0] = 5 },
+			accepted:     upToDateOutOfDate,
+			wantModuleId: "TDX_01",
+		},
+		{
+			name:     "Module SVN Unsupported",
+			modify:   func(b *TdxReportBody) { b.TeeTcbSvn[0] = 1 },
+			accepted: upToDateOutOfDate,
+			wantCode: ar.TcbLevelUnsupported,
+		},
+		{
+			name:     "Module Identity Missing",
+			modify:   func(b *TdxReportBody) { b.TeeTcbSvn[1] = 2 },
+			accepted: upToDateOutOfDate,
+			wantCode: ar.TdxModuleMismatch,
+		},
+		{
+			// Module SVN 3 is lower than platform TDX component 0, which must be skipped
+			name:         "Other Module Identity",
+			modify:       func(b *TdxReportBody) { b.TeeTcbSvn[0] = 3; b.TeeTcbSvn[1] = 3 },
+			accepted:     upToDate,
+			wantModuleId: "TDX_03",
+		},
+		{
+			name:     "Invalid MRSIGNERSEAM",
+			modify:   func(b *TdxReportBody) { b.MrSignerSeam[0] = 1 },
+			accepted: upToDateOutOfDate,
+			wantCode: ar.TdxModuleMismatch,
+		},
+		{
+			name:     "Invalid SEAM Attributes",
+			modify:   func(b *TdxReportBody) { b.SeamAttributes[7] = 1 },
+			accepted: upToDateOutOfDate,
+			wantCode: ar.TdxModuleMismatch,
+		},
+		{
+			name:     "TDX 1.0 Module",
+			modify:   func(b *TdxReportBody) { b.TeeTcbSvn[1] = 0 },
+			accepted: upToDate,
+		},
+		{
+			name:     "Platform OutOfDate Not Accepted",
+			modify:   func(b *TdxReportBody) { b.TeeTcbSvn[2] = 7 },
+			accepted: upToDate,
+			wantCode: ar.TcbStatusNotAccepted,
+		},
+		{
+			// Lower TCB levels must not be considered if the matching level is not accepted
+			name:     "Platform UpToDate Not Accepted",
+			accepted: []string{string(pcs.TcbComponentStatusOutOfDate)},
+			wantCode: ar.TcbStatusNotAccepted,
+		},
+	}
+
+	fixed := time.Date(2026, 3, 16, 21, 50, 0, 0, time.UTC)
+	oldNow := now
+	now = func() time.Time { return fixed }
+	defer func() { now = oldNow }()
+
+	collateral, err := ParseCollateral(tdxCollateral)
+	if err != nil {
+		t.Fatalf("failed to parse collateral: %v", err)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			quote, err := DecodeTdxReportV4(tdxQuote)
+			if err != nil {
+				t.Fatalf("failed to decode quote: %v", err)
+			}
+			pckCert := quote.QuoteSignatureData.QECertificationData.QEReportCertificationData.PCKCertChain.PCKCert
+			sgxExtensions, err := ParseSGXExtensions(pckCert.Extensions[SGX_EXTENSION_INDEX].Value[4:])
+			if err != nil {
+				t.Fatalf("failed to parse SGX extensions: %v", err)
+			}
+			sgxExtensions.Tcb.Value.Comp_01.Value = 8
+			sgxExtensions.Tcb.Value.Comp_02.Value = 8
+			sgxExtensions.Tcb.Value.Comp_05.Value = 4
+			sgxExtensions.Tcb.Value.Comp_08.Value = 6
+			if tt.modify != nil {
+				tt.modify(&quote.QuoteBody)
+			}
+
+			got := ValidateTcbInfo(&collateral.TcbInfo, tdxCollateral.TcbInfo,
+				collateral.TcbInfoIntermediateCert, collateral.TcbInfoRootCert,
+				sgxExtensions, &quote.QuoteBody, tt.accepted)
+
+			wantStatus := ar.StatusFromBool(tt.wantCode == ar.NotSpecified)
+			if got.Summary.Status != wantStatus {
+				t.Fatalf("ValidateTcbInfo() status = %v, want %v (error codes %v)",
+					got.Summary.Status, wantStatus, got.Summary.ErrorCodes)
+			}
+			if tt.wantCode != ar.NotSpecified && !slices.Contains(got.Summary.ErrorCodes, tt.wantCode) {
+				t.Fatalf("ValidateTcbInfo() error codes = %v, want %v", got.Summary.ErrorCodes, tt.wantCode)
+			}
+			if tt.wantCode == ar.NotSpecified && (got.TdxModule == nil || got.TdxModule.Id != tt.wantModuleId) {
+				t.Fatalf("ValidateTcbInfo() TDX module result = %+v, want ID %q", got.TdxModule, tt.wantModuleId)
 			}
 		})
 	}
