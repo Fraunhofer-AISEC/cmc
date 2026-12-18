@@ -122,7 +122,7 @@ func getIntelEkCert(certificateUrl string) ([]byte, error) {
 	defer resp.Body.Close()
 	log.Debugf("Response Status: %v", resp.Status)
 	if resp.StatusCode != 200 {
-		return nil, err
+		return nil, fmt.Errorf("GET %v failed with status %v", certificateUrl, resp.Status)
 	}
 
 	content, err := io.ReadAll(resp.Body)

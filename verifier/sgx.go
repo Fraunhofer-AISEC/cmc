@@ -119,7 +119,7 @@ func VerifySgx(
 	if len(collateral.Artifacts) == 0 ||
 		len(collateral.Artifacts[0].Events) == 0 ||
 		collateral.Artifacts[0].Events[0].IntelCollateral == nil {
-		log.Warnf("Could not find TDX collateral")
+		log.Warnf("Could not find SGX collateral")
 		result.Summary.Fail(ar.CollateralNotPresent)
 		return result
 	}

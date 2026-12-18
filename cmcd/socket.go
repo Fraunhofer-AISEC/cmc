@@ -148,7 +148,8 @@ func attest(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeAttest)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'Attest': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'Attest'")
@@ -200,7 +201,8 @@ func verify(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeVerify)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'Verify': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'Verify'")
@@ -246,7 +248,8 @@ func measure(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeMeasure)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'Measure': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'Measure'")
@@ -299,7 +302,8 @@ func tlscreate(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeTLSCreate)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'TLSCreate': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'TLSCreate'")
@@ -342,7 +346,8 @@ func tlssign(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeTLSSign)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'TLSSign': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'TLSSign'")
@@ -387,7 +392,8 @@ func tlscert(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeTLSCert)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'TLSCert': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'TLSCert'")
@@ -426,7 +432,8 @@ func fetchPeerCache(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) 
 
 	err = api.Send(conn, data, api.TypePeerCache)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'PeerCache': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'PeerCache'")
@@ -476,7 +483,8 @@ func updateCerts(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) {
 
 	err = api.Send(conn, data, api.TypeUpdateCerts)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'UpdateCerts': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'UpdateCerts'")
@@ -526,7 +534,8 @@ func updateMetadata(conn net.Conn, payload []byte, cmc *c.Cmc, s ar.Serializer) 
 
 	err = api.Send(conn, data, api.TypeUpdateMetadata)
 	if err != nil {
-		sendError(conn, s, "failed to send: %v", err)
+		log.Warnf("Failed to send socket response type 'UpdateMetadata': %v", err)
+		return
 	}
 
 	log.Info("Sent socket response type 'UpdateMetadata'")

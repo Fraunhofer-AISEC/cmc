@@ -69,7 +69,7 @@ type MimeMultipart struct {
 	Data        interface{}
 }
 
-var log = logrus.WithField("service", "ima")
+var log = logrus.WithField("service", "est")
 
 func EncodePkcs7CertsOnly(certs []*x509.Certificate) ([]byte, error) {
 	var data []byte
