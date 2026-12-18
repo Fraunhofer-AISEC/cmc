@@ -63,13 +63,14 @@ const (
 	TYPE_EVIDENCE_SWIMA     = "SWIMA Evidence"
 
 	// Measurement result type fields
-	TYPE_RESULT_TPM = "TPM Result"
-	TYPE_RESULT_SNP = "SNP Result"
-	TYPE_RESULT_TDX = "TDX Result"
-	TYPE_RESULT_SGX = "SGX Result"
-	TYPE_RESULT_IAT = "IAT Result"
-	TYPE_RESULT_SW  = "SW Result"
-	TYPE_RESULT_IMA = "IMA Result"
+	TYPE_RESULT_TPM    = "TPM Result"
+	TYPE_RESULT_SNP    = "SNP Result"
+	TYPE_RESULT_TDX    = "TDX Result"
+	TYPE_RESULT_SGX    = "SGX Result"
+	TYPE_RESULT_IAT    = "IAT Result"
+	TYPE_RESULT_SW     = "SW Result"
+	TYPE_RESULT_IMA    = "IMA Result"
+	TYPE_RESULT_NVIDIA = "NVIDIA Result"
 
 	// Artifact type fields
 	TYPE_PCR_SUMMARY       = "PCR Summary"
