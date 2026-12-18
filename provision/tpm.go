@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,8 @@ const (
 	manufacturerIntel     = "Intel"
 	intelEKCertServiceURL = "https://ekop.intel.com/ekcertservice/"
 )
+
+var oidSubjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
 
 type TpmConfig struct {
 	VerifyEkCert bool
@@ -201,14 +204,13 @@ func verifyEkCert(dbpath string, ek *x509.Certificate, manufacturer string, majo
 	}
 	log.Trace("Added certificates to root certificate pool")
 
-	// TODO the ST certificates contain the x509 v3 extension with OID 2.5.29.17
-	// which is not handled by default. Check for other certs and decide how to handle
-	u := ek.UnhandledCriticalExtensions
-	if len(u) == 1 && len(u[0]) == 4 {
-		if u[0][0] == 2 && u[0][1] == 5 && u[0][2] == 29 && u[0][3] == 17 {
-			ek.UnhandledCriticalExtensions = make([]asn1.ObjectIdentifier, 0)
-		}
-	}
+	// EK certificates with an empty subject carry the TPM manufacturer, model and version as
+	// directoryName in a critical Subject Alternative Name extension (TCG EK Credential
+	// Profile). Go does not handle directoryName SANs and would reject the certificate
+	ek.UnhandledCriticalExtensions = slices.DeleteFunc(ek.UnhandledCriticalExtensions,
+		func(oid asn1.ObjectIdentifier) bool {
+			return oid.Equal(oidSubjectAltName)
+		})
 
 	chain, err := ek.Verify(x509.VerifyOptions{Roots: rootsPool, Intermediates: intermediatesPool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 	if err != nil {

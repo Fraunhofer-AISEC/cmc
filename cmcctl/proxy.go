@@ -71,8 +71,8 @@ func proxyRawConnections(client, server io.ReadWriteCloser) {
 				log.Debugf("Error forwarding data %s: %v", direction, err)
 			}
 		}
-		// To comply with the spec, the connection must be closed once one connection is closed.
-		// TODO: We probably actually just want to send the equivalent of a FIN packet?
+		// Once one side is closed and its outstanding data was sent, both connections must be
+		// closed (RFC 9110, sec. 9.3.6). Closing this one also terminates the opposite direction
 		to.Close()
 	}
 
@@ -148,8 +148,12 @@ func proxyTunnel(dial dialFunc, _ *Config, w http.ResponseWriter, req *http.Requ
 	toServer, err := dial(req.Context(), "tcp", req.URL.Host)
 	if err != nil {
 		log.Warnf("Failed to dial remote server %s: %s", req.URL.Host, err)
-		// TODO: Depending on the error, this is also a bad request (e.g. if the remote address rejects)
-		http.Error(w, fmt.Sprintf("Failed to dial remote server: %s", err), http.StatusInternalServerError)
+		status := http.StatusBadGateway
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			status = http.StatusGatewayTimeout
+		}
+		http.Error(w, fmt.Sprintf("Failed to dial remote server: %s", err), status)
 		return
 	}
 	defer toServer.Close()

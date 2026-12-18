@@ -16,10 +16,12 @@
 package attestationreport
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/x509"
 	"fmt"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/Fraunhofer-AISEC/cmc/internal"
@@ -39,16 +41,28 @@ var (
 	}
 )
 
-func NewCborSerializer() (cborSerializer, error) {
+// CBOR prefixes of tagged COSE_Sign1 (tag 18) and COSE_Sign (tag 98) messages
+var (
+	sign1MessagePrefix = []byte{0xd2}
+	signMessagePrefix  = []byte{0xd8, 0x62}
+)
+
+// The encoding and decoding modes are immutable and safe for concurrent use, so they are
+// created only once
+var newCborSerializer = sync.OnceValues(func() (cborSerializer, error) {
 	enc, err := ENC_OPTIONS.EncMode()
 	if err != nil {
-		return cborSerializer{}, err
+		return cborSerializer{}, fmt.Errorf("failed to set up encode mode: %w", err)
 	}
 	dec, err := DEC_OPTIONS.DecMode()
 	if err != nil {
-		return cborSerializer{}, err
+		return cborSerializer{}, fmt.Errorf("failed to set up decode mode: %w", err)
 	}
 	return cborSerializer{enc: enc, dec: dec}, nil
+})
+
+func NewCborSerializer() (cborSerializer, error) {
+	return newCborSerializer()
 }
 
 func (s cborSerializer) String() string {
@@ -56,20 +70,22 @@ func (s cborSerializer) String() string {
 }
 
 func (s cborSerializer) GetPayload(raw []byte) ([]byte, error) {
-	// TODO better option to subdivide?
-	// Try unmarshalling as Sign1Message
-	var msg cose.SignMessage
-	err1 := msg.UnmarshalCBOR(raw)
-	if err1 != nil {
-		// Try unmarshalling as SignMessage
+	switch {
+	case bytes.HasPrefix(raw, sign1MessagePrefix):
 		var msg cose.Sign1Message
-		err2 := msg.UnmarshalCBOR(raw)
-		if err2 != nil {
-			return nil, fmt.Errorf("failed to get payload. Decode as SignMessage failed (%v), decode as Sign1Message failed (%v)", err1, err2)
+		if err := msg.UnmarshalCBOR(raw); err != nil {
+			return nil, fmt.Errorf("failed to decode COSE_Sign1 message: %w", err)
 		}
 		return msg.Payload, nil
+	case bytes.HasPrefix(raw, signMessagePrefix):
+		var msg cose.SignMessage
+		if err := msg.UnmarshalCBOR(raw); err != nil {
+			return nil, fmt.Errorf("failed to decode COSE_Sign message: %w", err)
+		}
+		return msg.Payload, nil
+	default:
+		return nil, fmt.Errorf("failed to get payload: no tagged COSE_Sign or COSE_Sign1 message")
 	}
-	return msg.Payload, nil
 }
 
 func (s cborSerializer) Marshal(v any) ([]byte, error) {
@@ -235,14 +251,9 @@ func (s cborSerializer) Verify(data []byte, verifier Verifier) ([]byte, []Signat
 // encoded context internally for metadara integrity verification
 func (r *AttestationReport) UnmarshalCBOR(data []byte) error {
 
-	// Prepare TODO avoid additional initialization
-	enc, err := ENC_OPTIONS.EncMode()
+	s, err := NewCborSerializer()
 	if err != nil {
-		return fmt.Errorf("failed to set up encode mode: %w", err)
-	}
-	dec, err := DEC_OPTIONS.DecMode()
-	if err != nil {
-		return fmt.Errorf("failed to set up decode mode: %w", err)
+		return err
 	}
 
 	// Regular unmarshal
@@ -252,12 +263,12 @@ func (r *AttestationReport) UnmarshalCBOR(data []byte) error {
 	}{
 		alias: (*alias)(r),
 	}
-	if err := dec.Unmarshal(data, aux); err != nil {
+	if err := s.dec.Unmarshal(data, aux); err != nil {
 		return fmt.Errorf("failed to unmarshal cbor: %w", err)
 	}
 
 	// Marshal context just for hashing
-	raw, err := enc.Marshal(r.Context)
+	raw, err := s.enc.Marshal(r.Context)
 	if err != nil {
 		return fmt.Errorf("failed to marshal metadata")
 	}
