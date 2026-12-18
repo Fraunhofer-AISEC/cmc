@@ -16,6 +16,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/tls"
@@ -24,7 +25,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +48,8 @@ const (
 	maxUploadSize   = 20_000_000
 	maxQuerySize    = 1_000_000
 	maxQueryEntries = 500
+	maxResolveSize  = 4_000_000
+	maxResolveCount = 20_000
 	serverTimeout   = 60 * time.Second
 
 	// origin of entries, which have been uploaded directly to this instance
@@ -53,7 +58,7 @@ const (
 
 // Create a new RVPS server operating on the given index and blob store
 // (CAs must be provided and only uploads signed by them are trusted)
-func New(index store.Index, blobs store.BlobStore, metadataCAs []*x509.Certificate) (*Server, error) {
+func New(index store.Index, blobs store.BlobStore, metadataCAs []*x509.Certificate, resolve bool) (*Server, error) {
 	if index == nil || blobs == nil {
 		return nil, errors.New("index and blob store are required")
 	}
@@ -67,6 +72,10 @@ func New(index store.Index, blobs store.BlobStore, metadataCAs []*x509.Certifica
 	s.mux.HandleFunc("GET /list", s.handleEnumerate)
 	s.mux.HandleFunc("POST /metadata", s.handleUpload)
 	s.mux.HandleFunc("POST /query", s.handleQuery)
+	if resolve {
+		log.Info("Serving the reverse lookup of measurements (/resolve)")
+		s.mux.HandleFunc("POST /resolve", s.handleResolve)
+	}
 	s.mux.HandleFunc("GET /metadata/{id}", s.handleFetchId)
 	s.mux.HandleFunc("GET /{kind}/{name}", s.handleFetchName)
 	s.mux.HandleFunc("/", handleNotFound)
@@ -379,7 +388,7 @@ func (s *Server) handleQuery(resp http.ResponseWriter, req *http.Request) {
 	}
 	queryResponse, resolver := &api.QueryResponse{
 		Version:  api.Version,
-		Metadata: make(map[string]api.QueryMetadataEntry),
+		Metadata: make(map[string]api.MetadataEntry),
 	}, NewMetadataResolver()
 
 	// load all of the requested ids
@@ -418,32 +427,15 @@ func (s *Server) handleQuery(resp http.ResponseWriter, req *http.Request) {
 	}
 
 	// check if the dependencies should be resolved as well
-	if queryRequest.Resolve {
-		for resolver.Continue() {
-			for _, missing := range resolver.Open {
-				log.Tracef("Fetching resolved metadata by name: %v | type: %v", missing.Name, missing.Type)
-
-				// perform the actual fetch of the resource
-				entry, err := s.unpackByName(req.Context(), missing.Name, missing.Type, nil, true)
-				if err != nil {
-					handleInternalError(resp, fmt.Sprintf("failed to fetch metadata by name (%v %v): %v", missing.Type, missing.Name, err))
-					return
-				}
-
-				// check if the entry could actually be resolved
-				if !resolver.AddLoaded(missing.Name, missing.Type, entry) {
-					log.Tracef("Resolved metadata (name: %v | type: %v) is missing", missing.Name, missing.Type)
-					queryResponse.UnknownNames = append(queryResponse.UnknownNames, api.QueryNameEntry{Name: missing.Name, Type: missing.Type})
-				}
-			}
-		}
-	} else {
+	if !queryRequest.Resolve {
 		resolver.Flush()
+	} else if !s.recursiveResolve(resp, req, resolver, func(entry api.NameEntry) { queryResponse.UnknownNames = append(queryResponse.UnknownNames, entry) }) {
+		return
 	}
 
 	// write all resolved entries to the response
 	for id, entry := range resolver.Entries {
-		queryResponse.Metadata[id] = api.QueryMetadataEntry{
+		queryResponse.Metadata[id] = api.MetadataEntry{
 			Name:    entry.Info.Name,
 			Type:    entry.Info.Type,
 			Version: entry.Info.Version,
@@ -456,6 +448,142 @@ func (s *Server) handleQuery(resp http.ResponseWriter, req *http.Request) {
 	resp.Header().Set("Content-Type", "application/json; charset=utf-8")
 	resp.WriteHeader(http.StatusOK)
 	json.NewEncoder(resp).Encode(queryResponse)
+}
+func (s *Server) handleResolve(resp http.ResponseWriter, req *http.Request) {
+	log.Trace("Resolving measurements")
+
+	// read the request body and parse it
+	body := handleReadUpload(req, resp, "application/json", maxResolveSize)
+	if body == nil {
+		return
+	}
+	resolveRequest := &api.ResolveRequest{}
+	if err := json.Unmarshal(body, resolveRequest); err != nil {
+		handleBadRequest(resp, "malformed request body: %v", err)
+		return
+	}
+
+	// validate the consistency and version of the request and normalize the inputs
+	if resolveRequest.Version != api.Version {
+		handleBadRequest(resp, "unsupported API version [%v] only %v supported", resolveRequest.Version, api.Version)
+		return
+	}
+	if count := len(resolveRequest.Measurements); count > maxResolveCount {
+		handleBadRequest(resp, "too many measurements provided (%v) only %v supported", count, maxResolveCount)
+		return
+	}
+	measurements, seen := make([]store.ReferenceHash, 0, len(resolveRequest.Measurements)), make(map[store.ReferenceHash]bool, len(resolveRequest.Measurements))
+	for _, measurement := range resolveRequest.Measurements {
+		if !RegexNameCheck.MatchString(measurement.Algorithm) {
+			handleBadRequest(resp, "malformed algorithm (%v)", measurement.Algorithm)
+			return
+		}
+		if !RegexHashCheck.MatchString(measurement.Hash) {
+			handleBadRequest(resp, "malformed hash (%v)", measurement.Hash)
+			return
+		}
+		normalized := NormalizeReferenceHash(measurement.Algorithm, measurement.Hash)
+		if !seen[normalized] {
+			seen[normalized] = true
+			measurements = append(measurements, normalized)
+		}
+	}
+	resolveResponse, resolver := &api.ResolveResponse{
+		Version:  api.Version,
+		Metadata: make(map[string]api.MetadataEntry),
+	}, NewMetadataResolver()
+
+	// look up all manifests containing any of the measurements and select the set of manifests best explaining them
+	matches, err := s.index.ResolveHashes(req.Context(), measurements)
+	if err != nil {
+		handleInternalError(resp, fmt.Sprintf("failed to resolve measurements: %v", err))
+		return
+	}
+	selection := SelectManifests(measurements, matches)
+	log.Tracef("Selected %v manifests for %v measurements (%v unknown)", len(selection.Selected), len(measurements), len(selection.Unknown))
+
+	// setup the list of which manifests explain what measurements and populate the response mapping structure with it
+	explained := make([][]string, len(measurements))
+	for _, selected := range selection.Selected {
+		log.Tracef("Fetching selected manifest %v (id: %v)", selected.Entry.Name, selected.Entry.Id)
+
+		entry, err := s.unpackEntry(req.Context(), &selected.Entry, resolveRequest.Resolve)
+		if err != nil {
+			handleInternalError(resp, fmt.Sprintf("failed to fetch manifest by id (%v): %v", selected.Entry.Id, err))
+			return
+		}
+		resolver.AddLoaded("", "", entry)
+		for _, index := range selected.Measurements {
+			explained[index] = append(explained[index], selected.Entry.Id)
+		}
+	}
+	for index, measurement := range measurements {
+		entry := api.ResolveMeasurement{Algorithm: measurement.Algorithm, Hash: measurement.Hash}
+		for _, id := range explained[index] {
+			resolveResponse.Mapping = append(resolveResponse.Mapping, api.ResolveMapping{ResolveMeasurement: entry, Manifest: id})
+		}
+		if len(explained[index]) == 0 {
+			resolveResponse.UnknownMeasurements = append(resolveResponse.UnknownMeasurements, entry)
+		}
+	}
+
+	// check if the dependencies should be resolved as well
+	if !resolveRequest.Resolve {
+		resolver.Flush()
+	} else if !s.recursiveResolve(resp, req, resolver, func(entry api.NameEntry) { resolveResponse.UnknownNames = append(resolveResponse.UnknownNames, entry) }) {
+		return
+	}
+
+	// resolve all image descriptions referencing any of the collected manifests and sort them by newest version first for each name
+	manifestNames := make(map[string]bool, len(resolver.Entries))
+	for _, entry := range resolver.Entries {
+		manifestNames[entry.Info.Name] = true
+	}
+	images, err := s.index.ResolveImages(req.Context(), slices.Collect(maps.Keys(manifestNames)))
+	if err != nil {
+		handleInternalError(resp, fmt.Sprintf("failed to resolve image descriptions: %v", err))
+		return
+	}
+	slices.SortFunc(images, func(a, b store.EntryInfo) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(b.VersionTime, a.VersionTime), cmp.Compare(a.Id, b.Id))
+	})
+
+	// find the most recent version of all  image descriptions, which are entirely composed of collected manifests
+	covered := make(map[string]bool)
+	for _, image := range images {
+		if covered[image.Name] {
+			continue
+		}
+		log.Tracef("Checking image description %v (id: %v) for coverage", image.Name, image.Id)
+
+		entry, err := s.unpackEntry(req.Context(), &image, true)
+		if err != nil {
+			handleInternalError(resp, fmt.Sprintf("failed to fetch image description by id (%v): %v", image.Id, err))
+			return
+		}
+		if slices.ContainsFunc(ExtractReferences(entry.parsed).Manifests, func(name string) bool { return !manifestNames[name] }) {
+			continue
+		}
+		covered[image.Name] = true
+		resolver.Entries[image.Id] = entry
+		resolveResponse.ImageDescriptions = append(resolveResponse.ImageDescriptions, image.Id)
+	}
+
+	// write all collected entries to the response
+	for id, entry := range resolver.Entries {
+		resolveResponse.Metadata[id] = api.MetadataEntry{
+			Name:    entry.Info.Name,
+			Type:    entry.Info.Type,
+			Version: entry.Info.Version,
+			Signer:  entry.Info.Signer,
+			Data:    entry.Raw,
+		}
+	}
+
+	// send the resolve result as json encoded back
+	resp.Header().Set("Content-Type", "application/json; charset=utf-8")
+	resp.WriteHeader(http.StatusOK)
+	json.NewEncoder(resp).Encode(resolveResponse)
 }
 func (s *Server) handleFetchId(resp http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
@@ -543,6 +671,27 @@ func (s *Server) unpackEntry(ctx context.Context, info *store.EntryInfo, parse b
 		return nil, fmt.Errorf("metadata blob (id %v) is referenced by the index but missing in the blob store", info.Id)
 	}
 	return UnpackMetadata(info, raw, parse)
+}
+func (s *Server) recursiveResolve(resp http.ResponseWriter, req *http.Request, resolver *MetadataResolver, consumeMissing func(api.NameEntry)) bool {
+	for resolver.Continue() {
+		for _, missing := range resolver.Open {
+			log.Tracef("Fetching resolved metadata by name: %v | type: %v", missing.Name, missing.Type)
+
+			// perform the actual fetch of the resource (resolve by newest name)
+			entry, err := s.unpackByName(req.Context(), missing.Name, missing.Type, nil, true)
+			if err != nil {
+				handleInternalError(resp, fmt.Sprintf("failed to fetch metadata by name (%v %v): %v", missing.Type, missing.Name, err))
+				return false
+			}
+
+			// check if the entry could actually be resolved
+			if !resolver.AddLoaded(missing.Name, missing.Type, entry) {
+				log.Tracef("Resolved metadata (name: %v | type: %v) is missing", missing.Name, missing.Type)
+				consumeMissing(api.NameEntry{Name: missing.Name, Type: missing.Type})
+			}
+		}
+	}
+	return true
 }
 func makeApiEntry(info store.EntryInfo) api.MetadataInfo {
 	return api.MetadataInfo{

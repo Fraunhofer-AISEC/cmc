@@ -17,20 +17,13 @@ package api
 
 const Version = "0.1.0"
 
-type QueryNameEntry struct {
+type NameEntry struct {
 	Name   string `json:"name"`
 	Type   string `json:"type"`
 	Signer string `json:"signer,omitempty"`
 }
 
-type QueryRequest struct {
-	Version string           `json:"version"`
-	Ids     []string         `json:"ids,omitempty"`
-	Names   []QueryNameEntry `json:"names,omitempty"`
-	Resolve bool             `json:"resolve,omitempty"`
-}
-
-type QueryMetadataEntry struct {
+type MetadataEntry struct {
 	Data    []byte `json:"data"`
 	Name    string `json:"name"`
 	Type    string `json:"type"`
@@ -38,11 +31,18 @@ type QueryMetadataEntry struct {
 	Signer  string `json:"signer"`
 }
 
+type QueryRequest struct {
+	Version string      `json:"version"`
+	Ids     []string    `json:"ids,omitempty"`
+	Names   []NameEntry `json:"names,omitempty"`
+	Resolve bool        `json:"resolve,omitempty"`
+}
+
 type QueryResponse struct {
-	Version      string                        `json:"version"`
-	Metadata     map[string]QueryMetadataEntry `json:"metadata"`
-	UnknownIds   []string                      `json:"unknownIds,omitempty"`
-	UnknownNames []QueryNameEntry              `json:"unknownNames,omitempty"`
+	Version      string                   `json:"version"`
+	Metadata     map[string]MetadataEntry `json:"metadata"`
+	UnknownIds   []string                 `json:"unknownIds,omitempty"`
+	UnknownNames []NameEntry              `json:"unknownNames,omitempty"`
 }
 
 type MetadataInfo struct {
@@ -54,4 +54,29 @@ type MetadataInfo struct {
 	Created string `json:"created"`
 	Origin  string `json:"origin"`
 	Format  string `json:"format"`
+}
+
+type ResolveMeasurement struct {
+	Algorithm string `json:"algorithm"`
+	Hash      string `json:"hash"`
+}
+
+type ResolveRequest struct {
+	Version      string               `json:"version"`
+	Measurements []ResolveMeasurement `json:"measurements"`
+	Resolve      bool                 `json:"resolve,omitempty"`
+}
+
+type ResolveMapping struct {
+	ResolveMeasurement
+	Manifest string `json:"manifest"`
+}
+
+type ResolveResponse struct {
+	Version             string                   `json:"version"`
+	Metadata            map[string]MetadataEntry `json:"metadata"`
+	ImageDescriptions   []string                 `json:"imageDescriptions,omitempty"`
+	Mapping             []ResolveMapping         `json:"mapping,omitempty"`
+	UnknownMeasurements []ResolveMeasurement     `json:"unknownMeasurements,omitempty"`
+	UnknownNames        []NameEntry              `json:"unknownNames,omitempty"`
 }

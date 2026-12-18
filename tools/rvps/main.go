@@ -102,7 +102,7 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 	defer blobs.Close()
 
 	// Run the server until the context is cancelled
-	srv, err := server.New(index, blobs, c.metadataCas)
+	srv, err := server.New(index, blobs, c.metadataCas, c.Resolve.Enabled)
 	if err != nil {
 		return err
 	}

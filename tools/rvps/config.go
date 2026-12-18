@@ -79,11 +79,16 @@ func (s *storageConfig) Validate(r *config.Report) {
 	}
 }
 
+type resolveConfig struct {
+	Enabled bool `toml:"enabled" flag:"resolve" usage:"serve the /resolve endpoint, which maps measurements back to the manifests containing them"`
+}
+
 type Config struct {
 	Log     sections.Log  `toml:"log"`
 	Http    httpConfig    `toml:"http" category:"HTTP"`
 	Trust   trustConfig   `toml:"trust"`
 	Storage storageConfig `toml:"storage"`
+	Resolve resolveConfig `toml:"resolve"`
 
 	// Values derived from the configuration above by resolve
 	metadataCas []*x509.Certificate
