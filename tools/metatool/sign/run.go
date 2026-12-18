@@ -30,22 +30,29 @@ import (
 var log = logrus.WithField("service", "metatool")
 
 const (
-	inFlag         = "in"
-	outFlag        = "out"
-	keysFlag       = "keys"
-	x5csFlag       = "x5cs"
-	prepareFlag    = "prepare"
-	attachFlag     = "attach"
-	tbsOutFlag     = "tbs-out"
-	digestOutFlag  = "digest-out"
-	signaturesFlag = "signatures"
+	inFlag            = "in"
+	outFlag           = "out"
+	keysFlag          = "keys"
+	x5csFlag          = "x5cs"
+	prepareFlag       = "prepare"
+	attachFlag        = "attach"
+	tbsOutFlag        = "tbs-out"
+	digestOutFlag     = "digest-out"
+	signaturesFlag    = "signatures"
+	p11Flag           = "p11"
+	p11LibFlag        = "lib"
+	p11PinFlag        = "pin"
+	p11TokenLabelFlag = "token-label"
+	p11KeyLabelFlag   = "key-label"
+	p11KeyIdFlag      = "key-id"
 )
 
 var Command = &cli.Command{
 	Name:  "sign",
 	Usage: "sign metadata with private keys and certificate chains",
-	Description: `Signs metadata with the keys given via --keys. Alternatively, the signatures can
-	be created outside of metatool, e.g. with a key held in a KMS or HSM, in two steps:
+	Description: `Signs metadata with the keys given via --keys or using the specified token
+	for PKCS#11 signing. Alternatively, the signatures can be created outside of metatool, e.g.
+	with a key held in a KMS or HSM, in two steps:
 
 1. --prepare writes the data to be signed for each certificate chain: --tbs-out the exact byte
    string to be signed, --digest-out its hash under the signature algorithm (not for Ed25519).
@@ -75,7 +82,8 @@ match the leaf certificate of the corresponding chain`,
 		&cli.StringFlag{
 			Name: x5csFlag,
 			Usage: `paths to PEM encoded x509 certificate chains. Chains colon-separated, certs
-within a chain comma-separated (e.g. leaf1,intermediate1,ca1:leaf2,intermediate2,ca2)`,
+within a chain comma-separated (e.g. leaf1,intermediate1,ca1:leaf2,intermediate2,ca2).
+PKCS#11 signing does only allow for one chain`,
 			Required: true,
 		},
 		&cli.BoolFlag{
@@ -85,6 +93,10 @@ within a chain comma-separated (e.g. leaf1,intermediate1,ca1:leaf2,intermediate2
 		&cli.BoolFlag{
 			Name:  attachFlag,
 			Usage: "create the signed metadata from signatures created by an external signer",
+		},
+		&cli.BoolFlag{
+			Name:  p11Flag,
+			Usage: "sign metadata using PKCS#11",
 		},
 		&cli.StringFlag{
 			Name: tbsOutFlag,
@@ -99,6 +111,28 @@ certificate chain, comma-separated. Not available for Ed25519`,
 		&cli.StringFlag{
 			Name:  signaturesFlag,
 			Usage: "with --attach: paths to the per-chain signatures, comma-separated",
+		},
+		&cli.StringFlag{
+			Name:  p11LibFlag,
+			Usage: "with --p11: the PKCS#11 library to be used",
+		},
+		&cli.StringFlag{
+			Name:  p11TokenLabelFlag,
+			Usage: "with --p11: the PKCS#11 token label of the token to be used",
+		},
+		&cli.StringFlag{
+			Name:  p11PinFlag,
+			Usage: `with --p11: the PKCS#11 token PIN of the token to be used. If omitted, uses
+the METATOOL_P11_PIN environment variable`,
+			Sources: cli.EnvVars("METATOOL_P11_PIN"),
+		},
+		&cli.StringFlag{
+			Name:  p11KeyLabelFlag,
+			Usage: "optional with --p11: the PKCS#11 key label of the key to be used",
+		},
+		&cli.StringFlag{
+			Name:  p11KeyIdFlag,
+			Usage: "optional with --p11: the PKCS#11 key ID of the key to be used",
 		},
 	},
 	Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -136,6 +170,17 @@ certificate chain, comma-separated. Not available for Ed25519`,
 			if err != nil {
 				return fmt.Errorf("failed to attach signatures: %w", err)
 			}
+		} else if cmd.Bool(p11Flag) {
+			log.Infof("Signing %v using PKCS#11", cmd.String(inFlag))
+			p11Lib 	      := cmd.String(p11LibFlag)
+			p11TokenLabel := cmd.String(p11TokenLabelFlag)
+			p11Pin 	      := cmd.String(p11PinFlag)
+			p11KeyLabel   := cmd.String(p11KeyLabelFlag)
+			p11KeyId      := cmd.String(p11KeyIdFlag)
+			signedData, err = Pkcs11Sign(data, chainsPem, p11Lib, p11TokenLabel, p11Pin, p11KeyLabel, p11KeyId)
+			if err != nil {
+				return fmt.Errorf("failed to sign data with PKCS#11: %w", err)
+			}
 		} else {
 			log.Infof("Signing %v", cmd.String(inFlag))
 			keysPem, err := LoadFiles(cmd.String(keysFlag))
@@ -161,10 +206,23 @@ certificate chain, comma-separated. Not available for Ed25519`,
 
 // checkFlags checks that exactly the flags of the selected mode are set
 func checkFlags(cmd *cli.Command) error {
-	mode, allowed, required := "signing", []string{keysFlag, outFlag}, []string{keysFlag, outFlag}
+	useP11 := cmd.Bool(p11Flag)
+	p11Flags := []string{p11LibFlag, p11TokenLabelFlag}
+
+	var mode string
+	var allowed []string
+	var required []string
+
+	activeModes := make([]string, 0, 3)
+	for _, f := range []string{prepareFlag, attachFlag, p11Flag} {
+		if cmd.Bool(f) {
+			activeModes = append(activeModes, "--"+f)
+		}
+	}
+
 	switch {
-	case cmd.Bool(prepareFlag) && cmd.Bool(attachFlag):
-		return fmt.Errorf("--%v and --%v are mutually exclusive", prepareFlag, attachFlag)
+	case len(activeModes) > 1:
+		return fmt.Errorf("%s are mutually exclusive", strings.Join(activeModes, ", "))
 	case cmd.Bool(prepareFlag):
 		mode, allowed, required = "--"+prepareFlag, []string{tbsOutFlag, digestOutFlag}, nil
 		if !cmd.IsSet(tbsOutFlag) && !cmd.IsSet(digestOutFlag) {
@@ -172,13 +230,42 @@ func checkFlags(cmd *cli.Command) error {
 		}
 	case cmd.Bool(attachFlag):
 		mode, allowed, required = "--"+attachFlag, []string{signaturesFlag, outFlag}, []string{signaturesFlag, outFlag}
+	case useP11:
+		mode = "pkcs11 signing"
+		allowed = append([]string{outFlag, p11KeyIdFlag, p11KeyLabelFlag}, p11Flags...)
+		required = append([]string{outFlag, p11PinFlag}, p11Flags...)
+	default:
+		mode = "signing"
+		allowed = []string{keysFlag, outFlag}
+		required = []string{keysFlag, outFlag}
 	}
+
+	if !useP11 && slices.ContainsFunc(p11Flags, cmd.IsSet) {
+		return fmt.Errorf("PKCS#11 flags require --%v", p11Flag)
+	} else if useP11 && !cmd.IsSet(p11PinFlag) {
+		return fmt.Errorf("PKCS#11 requires --%v or set METATOOL_P11_PIN environment variable", p11PinFlag)
+	}
+
 	for _, f := range required {
 		if !cmd.IsSet(f) {
 			return fmt.Errorf("%v requires --%v", mode, f)
 		}
 	}
-	for _, f := range []string{keysFlag, outFlag, tbsOutFlag, digestOutFlag, signaturesFlag} {
+
+	// p11PinFlag is omitted here as it is always set if an env var exists
+	allModeFlags := []string{
+		keysFlag,
+		outFlag,
+		tbsOutFlag,
+		digestOutFlag,
+		signaturesFlag,
+		p11LibFlag,
+		p11TokenLabelFlag,
+		p11KeyIdFlag,
+		p11KeyLabelFlag,
+	}
+
+	for _, f := range allModeFlags {
 		if cmd.IsSet(f) && !slices.Contains(allowed, f) {
 			return fmt.Errorf("--%v cannot be used with %v", f, mode)
 		}

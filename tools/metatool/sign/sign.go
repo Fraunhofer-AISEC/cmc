@@ -18,6 +18,7 @@ package sign
 import (
 	"crypto"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/Fraunhofer-AISEC/cmc/internal"
+	"github.com/eclipse-keypont/crypto11"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/veraison/go-cose"
 )
@@ -56,6 +58,56 @@ func Sign(data []byte, keysPem [][]byte, chainsPem [][][]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return signWith(data, signers, certChains)
+}
+
+// Pkcs11Sign signs data using a PKCS#11 token
+func Pkcs11Sign(data []byte, chainsPem [][][]byte, p11Lib, tokenLabel, tokenPin, keyLabel, keyId string) ([]byte, error) {
+	if p11Lib == "" {
+		return nil, errors.New("PKCS#11 library path is required")
+	}
+
+	certChains, err := parseCertChains(chainsPem)
+	if err != nil {
+		return nil, err
+	} else if len(certChains) != 1 {
+		return nil, fmt.Errorf("PKCS#11 signing requires exactly one certificate chain")
+	}
+
+	id, err := hex.DecodeString(keyId)
+	if err != nil {
+		return nil, fmt.Errorf("invalid key ID %q: %w", keyId, err)
+	}
+	label := []byte(keyLabel)
+
+	log.Tracef("Configuring PKCS#11 module with label %v", tokenLabel)
+
+	// Initialize PKCS#11 context
+	config := &crypto11.Config{
+		Path:       p11Lib,
+		TokenLabel: tokenLabel,
+		Pin:        tokenPin,
+	}
+	ctx, err := crypto11.Configure(config)
+	if err != nil {
+		return nil, fmt.Errorf("configure: %w", err)
+	}
+	defer ctx.Close()
+
+	signers := make([]crypto.Signer, 0, 1)
+	chain := certChains[0]
+	if len(chain) == 0 {
+		return nil, fmt.Errorf("certificate chain is empty")
+	}
+
+	signer, err := p11findSigner(ctx, chain[0], id, label)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load PKCS#11 signer: %w", err)
+	}
+	signers = append(signers, signer)
+
+	log.Tracef("Loaded PKCS#11 signer")
 
 	return signWith(data, signers, certChains)
 }
