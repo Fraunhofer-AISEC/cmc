@@ -810,7 +810,7 @@ func parseSingleUint16(buf *bytes.Buffer) *uint16 {
 }
 
 func parseSingleUint32(buf *bytes.Buffer) *uint32 {
-	if buf.Len() >= 2 {
+	if buf.Len() >= 4 {
 		var out uint32
 		binary.Read(buf, binary.LittleEndian, &out)
 		return &out

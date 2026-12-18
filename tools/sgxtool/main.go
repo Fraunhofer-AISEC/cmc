@@ -425,13 +425,13 @@ func parseQuote(in string) error {
 
 	log.Info("SGX Quote Body:")
 	log.Infof("\tREPORTDATA     : %x", body.ReportData[:])
-	log.Infof("\tMRTD           : %x", body.CPUSVN[:])
-	log.Infof("\tRTMR0          : %v", body.MISCSELECT)
-	log.Infof("\tRTMR2          : %x", body.Attributes[:])
-	log.Infof("\tRTMR2          : %x", body.MRENCLAVE[:])
-	log.Infof("\tRTMR3          : %x", body.MRSIGNER[:])
+	log.Infof("\tCPUSVN         : %x", body.CPUSVN[:])
+	log.Infof("\tMISCSELECT     : %v", body.MISCSELECT)
+	log.Infof("\tATTRIBUTES     : %x", body.Attributes[:])
+	log.Infof("\tMRENCLAVE      : %x", body.MRENCLAVE[:])
+	log.Infof("\tMRSIGNER       : %x", body.MRSIGNER[:])
 	log.Infof("\tISVPRODID      : %v", body.ISVProdID)
-	log.Infof("\tMRCONFIGID     : %v", body.ISVSVN)
+	log.Infof("\tISVSVN         : %v", body.ISVSVN)
 
 	return nil
 }

@@ -107,7 +107,7 @@ func (s *server) handleGetCategories(c *gin.Context) {
 	})
 }
 
-func (s *server) serve() {
+func (s *server) serve() error {
 	defer s.db.Close()
 
 	if s.debug {
@@ -154,7 +154,11 @@ func (s *server) serve() {
 	router.GET("/network-events", get(getNetworkEvents))
 	router.GET("/network-graph", get(getNetworkGraph))
 
-	router.Run(s.addr)
+	log.Infof("Listening on %v", s.addr)
+	if err := router.Run(s.addr); err != nil {
+		return fmt.Errorf("failed to serve: %w", err)
+	}
+	return nil
 }
 
 // getStatistics retrieves the headers of all results for generic evaluation
@@ -202,7 +206,8 @@ func getEnvelopesByName(c *gin.Context, db *Db, category string) {
 
 	name, err := getName(c)
 	if err != nil {
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": fmt.Sprintf("%v", err)})
+		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": fmt.Sprintf("%v", err)})
+		return
 	}
 
 	// Get device from database
@@ -251,7 +256,8 @@ func getLatestResult(c *gin.Context, db *Db, category string) {
 
 	name, err := getName(c)
 	if err != nil {
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": fmt.Sprintf("%v", err)})
+		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": fmt.Sprintf("%v", err)})
+		return
 	}
 
 	// Get latest result from database
@@ -435,7 +441,8 @@ func getResultById(c *gin.Context, db *Db, category string) {
 
 	id, err := getId(c)
 	if err != nil {
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": fmt.Sprintf("%v", err)})
+		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": fmt.Sprintf("%v", err)})
+		return
 	}
 
 	// Get latest result from database

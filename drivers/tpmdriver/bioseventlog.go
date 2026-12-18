@@ -402,14 +402,12 @@ func parseBiosMeasurementsV2(data []byte, addEventData bool, algs []tpm2.Algorit
 		//bytes of the event should be added to the array
 		eventData := make([]uint8, eventSize)
 		binary.Read(buf, binary.LittleEndian, &eventData)
-		var eventDataRaw []byte
-		copy(eventDataRaw, eventData)
 
 		parseEvent := true
 
 		//checks for locality
-		if pcrIndex > 24 {
-			log.Errorf("Invalid PCR: %v", pcrIndex)
+		if int(pcrIndex) >= len(initializedPCR) {
+			return nil, fmt.Errorf("invalid PCR index %v", pcrIndex)
 		}
 		//pcr value has not been initialized
 		if !initializedPCR[pcrIndex] {

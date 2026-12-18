@@ -57,7 +57,7 @@ var (
 		"trace": logrus.TraceLevel,
 	}
 
-	log = logrus.WithField("service", "mrtool")
+	log = logrus.WithField("service", "snptool")
 )
 
 func main() {

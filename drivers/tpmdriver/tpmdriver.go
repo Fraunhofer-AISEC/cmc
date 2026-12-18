@@ -275,12 +275,10 @@ func (t *Tpm) UpdateCerts() error {
 		return fmt.Errorf("failed to provision tpm driver: %w", err)
 	}
 
-	log.Warnf("AK public: %v", t.ak.Public())
-
 	if t.StoragePath != "" {
 		err = t.saveAk()
 		if err != nil {
-			return fmt.Errorf("failed to save azure credentials: %w", err)
+			return fmt.Errorf("failed to save AK: %w", err)
 		}
 	}
 

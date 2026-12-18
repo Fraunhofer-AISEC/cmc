@@ -452,7 +452,7 @@ func parseQuote(in string) error {
 	log.Infof("\tREPORTDATA     : %v", hex.EncodeToString(body.ReportData[:]))
 	log.Infof("\tMRTD           : %v", hex.EncodeToString(body.MrTd[:]))
 	log.Infof("\tRTMR0          : %v", hex.EncodeToString(body.RtMr0[:]))
-	log.Infof("\tRTMR2          : %v", hex.EncodeToString(body.RtMr1[:]))
+	log.Infof("\tRTMR1          : %v", hex.EncodeToString(body.RtMr1[:]))
 	log.Infof("\tRTMR2          : %v", hex.EncodeToString(body.RtMr2[:]))
 	log.Infof("\tRTMR3          : %v", hex.EncodeToString(body.RtMr3[:]))
 	log.Infof("\tMRCONFIGID     : %v", hex.EncodeToString(body.MrConfigId[:]))

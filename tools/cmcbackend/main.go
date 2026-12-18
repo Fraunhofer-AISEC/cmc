@@ -68,7 +68,5 @@ func serve(_ context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	s.serve()
-
-	return nil
+	return s.serve()
 }

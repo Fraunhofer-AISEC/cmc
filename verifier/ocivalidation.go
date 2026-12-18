@@ -187,7 +187,8 @@ func ValidateConfig(reference, measurement, rules map[string]interface{}) error 
 							return fmt.Errorf("failed to validate config: %w", err)
 						}
 					default:
-						log.Errorf(" unknown ruletype: %v", innerRuleType)
+						return fmt.Errorf(" unsupported rule type for array element %v of %q: %v",
+							i, key, innerRuleType)
 					}
 				}
 				continue

@@ -170,6 +170,15 @@ func Verify(arRaw, nonce []byte, opts VerifyOptions) *ar.AttestationResult {
 		}
 	}
 
+	if report.Name != "" {
+		result.Prover.Hostname = report.Name
+	} else {
+		result.Prover.Hostname = "unknown"
+	}
+	if opts.PeerAddr != "" {
+		result.Prover.Ip = opts.PeerAddr
+	}
+
 	// Verify and unpack metadata from attestation report
 	log.Debugf("Verifying metadata from prover %v", result.Prover.Hostname)
 	metadata, metaSummary, err := ar.ParseAndVerifyMetadata(opts.MetadataCas, collectedMetadata,
@@ -185,14 +194,6 @@ func Verify(arRaw, nonce []byte, opts VerifyOptions) *ar.AttestationResult {
 
 	result.Metadata = metaSummary
 	result.Name = metadata.ImageDescription.Name
-	if report.Name != "" {
-		result.Prover.Hostname = report.Name
-	} else {
-		result.Prover.Hostname = "unknown"
-	}
-	if opts.PeerAddr != "" {
-		result.Prover.Ip = opts.PeerAddr
-	}
 
 	// Verify the supplied nonce and construct the evidence nonce for context integrity verification
 	// NONCE_USER = Context.Nonce

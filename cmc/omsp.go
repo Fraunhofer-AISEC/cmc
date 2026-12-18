@@ -89,7 +89,7 @@ func getOmspRequests(metadata map[string][]byte) (map[string]provision.OmspReque
 			if in.OmspServer == "" {
 				log.Debugf("Manifest %v with hash %v does not contain a server URL for OmspRequests. Manifest is ignored during revocation check...", in.Name, hash)
 			} else {
-				log.Debugf("Adding hash %v for manifest %v to OmspRequest for server %v", in.Name, hash, in.OmspServer)
+				log.Debugf("Adding hash %v for manifest %v to OmspRequest for server %v", hash, in.Name, in.OmspServer)
 				omspReq := omspReqs[in.OmspServer]
 				omspReq.ArVersion = ar.GetReportVersion()
 				omspReq.ManifestHashes = append(omspReq.ManifestHashes, hash)
