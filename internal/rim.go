@@ -33,11 +33,12 @@ import (
 )
 
 // HashPair is a single RIM payload resource: the measurement index and the set of
-// reference hashes considered valid for it.
+// reference hashes considered valid for it. HashMap is only populated by MergeRIMs and maps
+// each hash to the name of the RIM it was taken from.
 type HashPair struct {
-	Index   string
+	Index   int
 	Hashes  []string
-	HashMap map[string]struct{}
+	HashMap map[string]string
 	Active  bool
 }
 
@@ -62,7 +63,7 @@ func (r RIM) String() string {
 			continue
 		}
 		hashList := strings.Join(pair.Hashes, ", ")
-		sb.WriteString(fmt.Sprintf("  Index [%s] -> [%s]\n", pair.Index, hashList))
+		sb.WriteString(fmt.Sprintf("  Index [%d] -> [%s]\n", pair.Index, hashList))
 	}
 	sb.WriteString(strings.Repeat("-", 40))
 
@@ -90,9 +91,13 @@ func ParseRIM(xmlData []byte, name string, currentTime time.Time, caFingerprints
 
 	// Fixes XSW: Evaluates relative to validatedRoot rather than structural-wide document traversal
 	for _, resourceEl := range validatedRoot.FindElements(".//Resource") {
-		index := resourceEl.SelectAttrValue("index", "")
-		if index == "" {
+		indexAttr := resourceEl.SelectAttrValue("index", "")
+		if indexAttr == "" {
 			continue
+		}
+		index, err := strconv.Atoi(indexAttr)
+		if err != nil || index < 0 {
+			return RIM{}, fmt.Errorf("invalid resource index %q", indexAttr)
 		}
 
 		var hashes []string
@@ -154,68 +159,46 @@ func certsFromRim(doc *etree.Document) ([]*x509.Certificate, error) {
 }
 
 // MergeRIMs unions the payload resources of multiple RIMs by measurement index. An
-// active pair takes precedence over an inactive one; where two active pairs share an
+// active pair takes precedence over an inactive one. Where two active pairs share an
 // index, their hash sets are unioned.
 func MergeRIMs(rims ...RIM) RIM {
-	type entry struct {
-		pair HashPair
-	}
-
-	seen := make(map[string]entry)
+	seen := make(map[int]*HashPair)
 
 	for _, rim := range rims {
 		for _, pair := range rim.Pairs {
 			existing, exists := seen[pair.Index]
-			if !exists {
-				seen[pair.Index] = entry{pair: pair}
-				continue
-			}
-
-			if pair.Active && !existing.pair.Active {
-				seen[pair.Index] = entry{pair: pair}
-			} else if pair.Active && existing.pair.Active {
-				hashSet := make(map[string]struct{}, len(existing.pair.Hashes)+len(pair.Hashes))
-				for _, h := range existing.pair.Hashes {
-					hashSet[h] = struct{}{}
+			if !exists || pair.Active && !existing.Active {
+				p := &HashPair{
+					Index:   pair.Index,
+					Active:  pair.Active,
+					HashMap: make(map[string]string, len(pair.Hashes)),
 				}
-				for _, h := range pair.Hashes {
-					if _, dup := hashSet[h]; !dup {
-						existing.pair.Hashes = append(existing.pair.Hashes, h)
-					}
-				}
-				seen[pair.Index] = existing
+				p.addHashes(pair.Hashes, rim.Name)
+				seen[pair.Index] = p
+			} else if pair.Active && existing.Active {
+				existing.addHashes(pair.Hashes, rim.Name)
 			}
 		}
 	}
 
-	var merged RIM
-	type sortablePair struct {
-		pair     HashPair
-		intIndex int
+	merged := RIM{Pairs: make([]HashPair, 0, len(seen))}
+	for _, p := range seen {
+		merged.Pairs = append(merged.Pairs, *p)
 	}
-
-	sortList := make([]sortablePair, 0, len(seen))
-	for _, e := range seen {
-		val, _ := strconv.Atoi(e.pair.Index)
-		sortList = append(sortList, sortablePair{pair: e.pair, intIndex: val})
-	}
-
-	sort.Slice(sortList, func(i, j int) bool {
-		return sortList[i].intIndex < sortList[j].intIndex
+	sort.Slice(merged.Pairs, func(i, j int) bool {
+		return merged.Pairs[i].Index < merged.Pairs[j].Index
 	})
 
-	merged.Pairs = make([]HashPair, len(sortList))
-	for i, item := range sortList {
-		merged.Pairs[i] = item.pair
-	}
-	for i := range merged.Pairs {
-		merged.Pairs[i].HashMap = make(map[string]struct{}, len(merged.Pairs[i].Hashes))
-		for _, h := range merged.Pairs[i].Hashes {
-			merged.Pairs[i].HashMap[h] = struct{}{}
+	return merged
+}
+
+func (p *HashPair) addHashes(hashes []string, source string) {
+	for _, h := range hashes {
+		if _, dup := p.HashMap[h]; !dup {
+			p.Hashes = append(p.Hashes, h)
+			p.HashMap[h] = source
 		}
 	}
-
-	return merged
 }
 
 // validateRIM verifies the enveloped XML signature and returns the signed subtree

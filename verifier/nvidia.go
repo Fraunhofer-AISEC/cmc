@@ -16,7 +16,9 @@
 package verifier
 
 import (
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
@@ -25,7 +27,9 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"maps"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -423,37 +427,61 @@ func GetRIMUnionForVersions(collateral ar.Collateral, driverVersion string, vbio
 // Policy helpers
 // ---------------------------------------------------------------------------
 
-// stringInSlice returns true if target is present in the slice.
-func stringInSlice(target string, slice []string) bool {
-	for _, s := range slice {
-		if s == target {
-			return true
+// recordPolicy records the outcome of a single policy check on r. It does not log, so that a
+// violation is logged once through the summary it is mirrored into
+func recordPolicy(r *ar.Result, got string, err error) error {
+	r.Got = got
+	if err != nil {
+		r.Status = ar.StatusFail
+		r.ErrorCodes = append(r.ErrorCodes, ar.VerifyPolicies)
+		r.Details = err.Error()
+		return err
+	}
+	r.Status = ar.StatusSuccess
+	return nil
+}
+
+// joinErrs joins all non-nil errors into a single error with a single-line message
+func joinErrs(errs ...error) error {
+	var msgs []string
+	for _, err := range errs {
+		if err != nil {
+			msgs = append(msgs, err.Error())
 		}
 	}
-	return false
+	if len(msgs) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(msgs, "; "))
 }
 
-// enforceArchitecturePolicy checks that the GPU architecture is permitted.
-func enforceArchitecturePolicy(archName string, policy *ar.NvidiaPolicy) error {
-	if len(policy.AllowedArchitectures) == 0 {
-		return nil // no restriction
+// checkOneOf rejects got if it is not in the allowlist. An empty allowlist means the value is
+// not constrained by the policy
+func checkOneOf(r *ar.Result, label, got string, allowed []string) error {
+	if len(allowed) == 0 {
+		return nil
 	}
-	if !stringInSlice(archName, policy.AllowedArchitectures) {
-		return fmt.Errorf("GPU architecture %q is not in the allowed list %v",
-			archName, policy.AllowedArchitectures)
+	r.ExpectedOneOf = allowed
+	var err error
+	if !slices.Contains(allowed, got) {
+		err = fmt.Errorf("%s %q is not in the allowed list", label, got)
 	}
-	return nil
+	return recordPolicy(r, got, err)
 }
 
-// enforceUUIDPolicy checks allowlists and denylists for the device UUID.
-func enforceUUIDPolicy(uuid string, policy *ar.NvidiaExtraSecurityPolicy) error {
-	if stringInSlice(uuid, policy.DeniedUUIDs) {
-		return fmt.Errorf("GPU UUID %q is explicitly denied by policy", uuid)
+// checkUUIDPolicy checks the allowlist and denylist for the device UUID
+func checkUUIDPolicy(r *ar.Result, uuid string, policy *ar.NvidiaExtraSecurityPolicy) error {
+	if len(policy.AllowedUUIDs) == 0 && len(policy.DeniedUUIDs) == 0 {
+		return nil
 	}
-	if len(policy.AllowedUUIDs) > 0 && !stringInSlice(uuid, policy.AllowedUUIDs) {
-		return fmt.Errorf("GPU UUID %q is not in the allowed list", uuid)
+	r.ExpectedOneOf = policy.AllowedUUIDs
+	var err error
+	if slices.Contains(policy.DeniedUUIDs, uuid) {
+		err = fmt.Errorf("GPU UUID %q is explicitly denied by policy", uuid)
+	} else if len(policy.AllowedUUIDs) > 0 && !slices.Contains(policy.AllowedUUIDs, uuid) {
+		err = fmt.Errorf("GPU UUID %q is not in the allowed list", uuid)
 	}
-	return nil
+	return recordPolicy(r, uuid, err)
 }
 
 // compareLooseVersions compares two dotted version strings component by component. Components that
@@ -499,73 +527,197 @@ func compareLooseVersions(v1, v2 string) int {
 	return 0
 }
 
-// checkNvidiaMinVersion rejects got if it is below minimum. An empty minimum means the
-// field is not constrained by the policy.
-func checkNvidiaMinVersion(label, got, minimum string) error {
+// checkNvidiaMinVersion rejects got if it is below minimum according to cmp. An empty minimum means
+// the version is not constrained by the policy
+func checkNvidiaMinVersion(r *ar.Result, label, got, minimum string,
+	cmp func(v1, v2 string) (int, error),
+) error {
 	if minimum == "" {
 		return nil
 	}
-	if compareLooseVersions(got, minimum) < 0 {
-		return fmt.Errorf("%s version %q is below the required minimum %q", label, got, minimum)
+	r.Expected = ">= " + minimum
+	c, err := cmp(got, minimum)
+	if err != nil {
+		err = fmt.Errorf("failed to compare %s versions: %w", label, err)
+	} else if c < 0 {
+		err = fmt.Errorf("%s version %q is below the required minimum %q", label, got, minimum)
 	}
-	return nil
+	return recordPolicy(r, got, err)
 }
 
-func enforceExtraPolicy(evidence *internal.NvidiaDeviceUnsignedEvidence, policy *ar.NvidiaExtraSecurityPolicy) error {
-	if policy.RequireSupplementalEvidence && evidence == nil {
-		return errors.New("policy requires supplemental evidence which is not present")
-	}
-	if evidence == nil {
+// checkExpected rejects got if it differs from want. A nil want means the value is not
+// constrained by the policy
+func checkExpected[T comparable](r *ar.Result, label string, got T, want *T) error {
+	if want == nil {
 		return nil
 	}
-	ev := *evidence
+	r.Expected = fmt.Sprint(*want)
+	var err error
+	if got != *want {
+		err = fmt.Errorf("%s mismatch: expected %v, got %v", label, *want, got)
+	}
+	return recordPolicy(r, fmt.Sprint(got), err)
+}
 
-	// 1. UUID allowlist / denylist.
-	if err := enforceUUIDPolicy(ev.UUID, policy); err != nil {
-		return err
+// checkSupplementalPolicy evaluates the extra security policy against the unsigned supplemental
+// evidence. It returns nil if there is no supplemental evidence and the policy does not require it
+func checkSupplementalPolicy(ev *internal.NvidiaDeviceUnsignedEvidence,
+	policy *ar.NvidiaExtraSecurityPolicy,
+) (*ar.NvidiaSupplementalCheck, error) {
+	c := &ar.NvidiaSupplementalCheck{}
+
+	if ev == nil {
+		if !policy.RequireSupplementalEvidence {
+			return nil, nil
+		}
+		err := errors.New("policy requires supplemental evidence which is not present")
+		return c, recordPolicy(&c.Summary, "", err)
+	}
+	loose := func(v1, v2 string) (int, error) { return compareLooseVersions(v1, v2), nil }
+
+	err := joinErrs(
+		checkUUIDPolicy(&c.Uuid, ev.UUID, policy),
+		checkNvidiaMinVersion(&c.InforomOemVersion, "inforom OEM", ev.InforomOemVersion,
+			policy.InforomOemMinVersion, loose),
+		checkNvidiaMinVersion(&c.InforomEccVersion, "inforom ECC", ev.InforomEccVersion,
+			policy.InforomEccMinVersion, loose),
+		checkNvidiaMinVersion(&c.InforomPowerVersion, "inforom power", ev.InforomPowerVersion,
+			policy.InforomPowerMinVersion, loose),
+		checkNvidiaMinVersion(&c.InforomImageVersion, "inforom image", ev.InforomImageVersion,
+			policy.InforomImageMinVersion, loose),
+		checkOneOf(&c.InforomConfigChecksum, "inforom config checksum", ev.InforomConfigChecksum,
+			policy.InforomConfigChecksums),
+		checkExpected(&c.InforomValid, "inforom valid status", ev.InforomIsValid,
+			policy.RequireInforomValid),
+		checkNvidiaMinVersion(&c.GspFirmwareVersion, "GSP firmware", ev.GspFirmwareVersion,
+			policy.GspFirmwareMinVersion, loose),
+		checkExpected(&c.GspEnabled, "GSP firmware enabled status", ev.GspFirmwareIsEnabled,
+			policy.RequireGspEnabled),
+		checkExpected(&c.GspDefault, "GSP firmware default status", ev.GspFirmwareDefault,
+			policy.RequireGspDefault),
+		checkExpected(&c.MigCurrentMode, "MIG current mode", ev.MigCurrentMode,
+			policy.MigCurrentModeExpected),
+		checkExpected(&c.MigPendingMode, "MIG pending mode", ev.MigPendingMode,
+			policy.MigPendingModeExpected),
+	)
+
+	return c, recordPolicy(&c.Summary, "", err)
+}
+
+// ---------------------------------------------------------------------------
+// Measurement matching
+// ---------------------------------------------------------------------------
+
+func hashAlgFromLen(n int) string {
+	switch n {
+	case sha256.Size:
+		return crypto.SHA256.String()
+	case sha512.Size384:
+		return crypto.SHA384.String()
+	case sha512.Size:
+		return crypto.SHA512.String()
+	}
+	return ""
+}
+
+// referenceValues returns one result per reference hash of the pair, used when no
+// measurement matched any of them
+func referenceValues(pair *internal.HashPair) []ar.DigestResult {
+	results := make([]ar.DigestResult, 0, len(pair.Hashes))
+	for _, h := range pair.Hashes {
+		digest, _ := hex.DecodeString(h)
+		results = append(results, ar.DigestResult{
+			Type:    ar.TYPE_DIGEST_REFERENCE_VALUE,
+			Name:    pair.HashMap[h],
+			Index:   pair.Index,
+			Digest:  digest,
+			HashAlg: hashAlgFromLen(len(digest)),
+		})
+	}
+	return results
+}
+
+// matchMeasurements compares the SPDM measurement blocks with the reference values of the merged
+// RIMs and returns one result per measurement block and per unmatched reference value. Blocks
+// without an active reference value are listed as successful but unchecked. The returned error
+// covers all mismatches
+func matchMeasurements(blocks []*MeasurementBlock, rim internal.RIM, nvdec0Enabled bool,
+) ([]ar.DigestResult, error) {
+
+	// SPDM measurement block indices start at 1, RIM resource indices at 0
+	measured := make(map[int]*MeasurementBlock, len(blocks))
+	for _, b := range blocks {
+		if b.Index == 0 {
+			return nil, errors.New("invalid measurement block index 0")
+		}
+		idx := int(b.Index) - 1
+		if _, dup := measured[idx]; dup {
+			return nil, fmt.Errorf("duplicate measurement block index %d", b.Index)
+		}
+		measured[idx] = b
 	}
 
-	// 2. Minimum version checks
-	minChecks := []struct {
-		label   string
-		got     string
-		minimum string
-	}{
-		{"inforom OEM", ev.InforomOemVersion, policy.InforomOemMinVersion},
-		{"inforom ECC", ev.InforomEccVersion, policy.InforomEccMinVersion},
-		{"inforom power", ev.InforomPowerVersion, policy.InforomPowerMinVersion},
-		{"inforom image", ev.InforomImageVersion, policy.InforomImageMinVersion},
-		{"GSP firmware", ev.GspFirmwareVersion, policy.GspFirmwareMinVersion},
+	references := make(map[int]*internal.HashPair, len(rim.Pairs))
+	for i := range rim.Pairs {
+		references[rim.Pairs[i].Index] = &rim.Pairs[i]
 	}
-	for _, c := range minChecks {
-		if err := checkNvidiaMinVersion(c.label, c.got, c.minimum); err != nil {
-			return err
+
+	indices := slices.Collect(maps.Keys(measured))
+	for idx := range references {
+		if _, ok := measured[idx]; !ok {
+			indices = append(indices, idx)
 		}
 	}
-	if len(policy.InforomConfigChecksums) > 0 && !stringInSlice(ev.InforomConfigChecksum, policy.InforomConfigChecksums) {
-		return fmt.Errorf("info rom Config Checksum %s is not in the allowed list", ev.InforomConfigChecksum)
+	slices.Sort(indices)
+
+	var results []ar.DigestResult
+	var errs []error
+
+	for _, idx := range indices {
+		block, hasBlock := measured[idx]
+		pair, hasPair := references[idx]
+		active := hasPair && pair.Active
+		skipped := idx == nvdec0MeasurementIndex && !nvdec0Enabled
+
+		if !hasBlock {
+			if active && !skipped {
+				results = append(results, referenceValues(pair)...)
+				errs = append(errs, fmt.Errorf("measurement %d: no measurement block for the RIM reference value", idx))
+			}
+			continue
+		}
+
+		r := ar.DigestResult{
+			Launched: true,
+			Index:    idx,
+			Digest:   block.Value,
+			HashAlg:  hashAlgFromLen(len(block.Value)),
+		}
+
+		switch {
+		case skipped:
+			r.Success = true
+			r.Type = ar.TYPE_DIGEST_MEASUREMENT
+			r.Description = "NVDEC0 disabled, not checked"
+		case !active:
+			r.Success = true
+			r.Type = ar.TYPE_DIGEST_MEASUREMENT
+			r.Description = "no active RIM reference value, not checked"
+		default:
+			source, ok := pair.HashMap[hex.EncodeToString(block.Value)]
+			r.Success = ok
+			r.Type = ar.DigestTypeFromBool(ok, ar.TYPE_DIGEST_MEASUREMENT)
+			r.Name = source
+		}
+		results = append(results, r)
+
+		if !r.Success {
+			results = append(results, referenceValues(pair)...)
+			errs = append(errs, fmt.Errorf("measurement %d: no matching RIM reference value", idx))
+		}
 	}
 
-	// 3. Boolean Policy Enforcement (Pointers evaluated if not nil)
-	if policy.RequireGspEnabled != nil && ev.GspFirmwareIsEnabled != *policy.RequireGspEnabled {
-		return fmt.Errorf("gcp firmware enabled status mismatch: expected %t, got %t", *policy.RequireGspEnabled, ev.GspFirmwareIsEnabled)
-	}
-	if policy.RequireGspDefault != nil && ev.GspFirmwareDefault != *policy.RequireGspDefault {
-		return fmt.Errorf("gsp firmware default status mismatch: expected %t, got %t", *policy.RequireGspDefault, ev.GspFirmwareDefault)
-	}
-	if policy.RequireInforomValid != nil && ev.InforomIsValid != *policy.RequireInforomValid {
-		return fmt.Errorf("info rom valid status mismatch: expected %t, got %t", *policy.RequireInforomValid, ev.InforomIsValid)
-	}
-
-	// 4. MIG Mode Expected Values (Pointers evaluated if not nil)
-	if policy.MigCurrentModeExpected != nil && ev.MigCurrentMode != *policy.MigCurrentModeExpected {
-		return fmt.Errorf("MIG Current Mode mismatch: expected %d, got %d", *policy.MigCurrentModeExpected, ev.MigCurrentMode)
-	}
-	if policy.MigPendingModeExpected != nil && ev.MigPendingMode != *policy.MigPendingModeExpected {
-		return fmt.Errorf("MIG Pending Mode mismatch: expected %d, got %d", *policy.MigPendingModeExpected, ev.MigPendingMode)
-	}
-
-	return nil
+	return results, joinErrs(errs...)
 }
 
 // nvidiaPolicyFromManifests returns the NVIDIA GPU policy configured across all manifests, or nil
@@ -594,7 +746,9 @@ func nvidiaPolicyFromManifests(metadata []ar.Metadata) (*ar.NvidiaPolicy, error)
 	return policy, nil
 }
 
-// VerifyNvidia verifies NVIDIA GPU evidence against signed metadata
+// VerifyNvidia verifies NVIDIA GPU evidence against signed metadata. Once the report signature
+// and the RIMs are verified, the measurement, device recency and policy checks all run, so that
+// the result shows every failure instead of only the first
 func VerifyNvidia(
 	evidence ar.Evidence,
 	collateral ar.Collateral,
@@ -609,6 +763,7 @@ func VerifyNvidia(
 		NvidiaResult: &ar.NvidiaResult{},
 	}
 	nvidiaResult := result.NvidiaResult
+	policyCheck := &nvidiaResult.PolicyCheck
 
 	// fail records a failure on the individual check which detected it and mirrors it into
 	// the summary, which is what relying parties and attestation policies evaluate. Only the
@@ -627,24 +782,24 @@ func VerifyNvidia(
 
 	nvidiaPolicy, err := nvidiaPolicyFromManifests(manifests)
 	if err != nil {
-		fail(&nvidiaResult.PolicyCheck, ar.VerifyPolicies, err)
+		fail(&policyCheck.Summary, ar.VerifyPolicies, err)
 		return result
 	}
 
 	// Both the device identity chain and the RIM signing chain are included the evidence and carry
 	// their own self-signed root, which is trusted only if the signed metadata pins its fingerprint
 	if nvidiaPolicy == nil {
-		fail(&nvidiaResult.PolicyCheck, ar.PolicyNotPresent,
+		fail(&policyCheck.Summary, ar.PolicyNotPresent,
 			errors.New("no NVIDIA policy configured in any manifest, cannot determine the trusted root CAs"))
 		return result
 	}
 	if len(nvidiaPolicy.DeviceCaFingerprints) == 0 {
-		fail(&nvidiaResult.PolicyCheck, ar.PolicyNotPresent,
+		fail(&policyCheck.Summary, ar.PolicyNotPresent,
 			errors.New("NVIDIA policy does not pin any device identity root CA fingerprint"))
 		return result
 	}
 	if len(nvidiaPolicy.RimCaFingerprints) == 0 {
-		fail(&nvidiaResult.PolicyCheck, ar.PolicyNotPresent,
+		fail(&policyCheck.Summary, ar.PolicyNotPresent,
 			errors.New("NVIDIA policy does not pin any RIM signing root CA fingerprint"))
 		return result
 	}
@@ -656,6 +811,8 @@ func VerifyNvidia(
 		result.Summary.Fail(ar.ParseEvidence, fmt.Errorf("failed to decode NVIDIA GPU evidence: %w", err))
 		return result
 	}
+	nvidiaResult.Architecture = GPUevidence.Architecture
+	nvidiaResult.Uuid = GPUevidence.UUID
 
 	archData := CreateGpuArchitectureData(GPUevidence.Architecture)
 	if archData.architecture == Invalid {
@@ -664,20 +821,15 @@ func VerifyNvidia(
 		return result
 	}
 
-	if err := enforceArchitecturePolicy(GPUevidence.Architecture, nvidiaPolicy); err != nil {
-		nvidiaResult.PolicyCheck.Got = GPUevidence.Architecture
-		nvidiaResult.PolicyCheck.ExpectedOneOf = nvidiaPolicy.AllowedArchitectures
-		fail(&nvidiaResult.PolicyCheck, ar.VerifyPolicies,
-			fmt.Errorf("architecture policy violation: %w", err))
+	// Architecture and UUID allow- and denylists fail fast before the expensive crypto
+	if err := checkOneOf(&policyCheck.Architecture, "GPU architecture", GPUevidence.Architecture,
+		nvidiaPolicy.AllowedArchitectures); err != nil {
+		fail(&policyCheck.Summary, ar.VerifyPolicies, fmt.Errorf("architecture policy violation: %w", err))
 		return result
 	}
-
-	// --- UUID denylist check (fail fast before expensive crypto) -----------
 	if nvidiaExtraSecPolicy != nil {
-		if err := enforceUUIDPolicy(GPUevidence.UUID, nvidiaExtraSecPolicy); err != nil {
-			nvidiaResult.PolicyCheck.Got = GPUevidence.UUID
-			fail(&nvidiaResult.PolicyCheck, ar.VerifyPolicies,
-				fmt.Errorf("UUID policy violation: %w", err))
+		if err := checkUUIDPolicy(&policyCheck.Uuid, GPUevidence.UUID, nvidiaExtraSecPolicy); err != nil {
+			fail(&policyCheck.Summary, ar.VerifyPolicies, fmt.Errorf("UUID policy violation: %w", err))
 			return result
 		}
 	}
@@ -783,6 +935,8 @@ func VerifyNvidia(
 	// --- Version extraction ------------------------------------------------
 	vbiosVersion, _ := spdmResponse.getVbiosVersion()
 	driverVersion, _ := spdmResponse.getDriverVersion()
+	nvidiaResult.DriverVersion = driverVersion
+	nvidiaResult.VbiosVersion = vbiosVersion
 
 	// --- RIM retrieval and verification ------------------------------------
 	requireOCSP := nvidiaPolicy.RequireOCSPForRIMs
@@ -811,7 +965,7 @@ func VerifyNvidia(
 			errors.New("RIM revocation status not checked, RequireOCSPForRIMs is not set"))
 	}
 
-	// --- Measurement record parsing ----------------------------------------
+	// --- Measurements against RIM reference values -------------------------
 	measurementRecord, err := ParseMeasurementRecord(spdmResponse.MeasurementRecordData)
 	if err != nil {
 		fail(&nvidiaResult.MeasurementRIMCheck, ar.ParseEvidence,
@@ -819,50 +973,13 @@ func VerifyNvidia(
 		return result
 	}
 
-	// Count active RIM pairs; the measurement record must cover at least that many.
-	activePairCount := 0
-	for i := range rimUnion.Pairs {
-		if rimUnion.Pairs[i].Active {
-			activePairCount++
-		}
+	nvidiaResult.MeasurementMatch, err = matchMeasurements(measurementRecord, rimUnion, nvdec0Enabled)
+	if err != nil {
+		fail(&nvidiaResult.MeasurementRIMCheck, ar.MeasurementNoMatch, err)
+	} else {
+		nvidiaResult.MeasurementRIMCheck.Status = ar.StatusSuccess
+		log.Debugf("Checking whether Measurements match RIMS: SUCCESS")
 	}
-	if len(measurementRecord) < activePairCount {
-		nvidiaResult.MeasurementRIMCheck.Got = fmt.Sprintf("%d measurement record entries",
-			len(measurementRecord))
-		nvidiaResult.MeasurementRIMCheck.Expected = fmt.Sprintf("%d active RIM pairs",
-			activePairCount)
-		fail(&nvidiaResult.MeasurementRIMCheck, ar.MeasurementNoMatch,
-			fmt.Errorf("measurement record has %d entries but RIM requires %d active pairs",
-				len(measurementRecord), activePairCount))
-		return result
-	}
-
-	for i := range rimUnion.Pairs {
-		if i == nvdec0MeasurementIndex && !nvdec0Enabled {
-			continue
-		}
-		if !rimUnion.Pairs[i].Active {
-			continue
-		}
-
-		if i >= len(measurementRecord) {
-			fail(&nvidiaResult.MeasurementRIMCheck, ar.MeasurementNoMatch,
-				fmt.Errorf("active RIM pair at index %d has no corresponding measurement record entry", i))
-			return result
-		}
-
-		measHex := hex.EncodeToString(measurementRecord[i].Value)
-		if _, foundMatch := rimUnion.Pairs[i].HashMap[measHex]; !foundMatch {
-			nvidiaResult.MeasurementRIMCheck.Got = measHex
-			nvidiaResult.MeasurementRIMCheck.ExpectedOneOf = rimUnion.Pairs[i].Hashes
-			fail(&nvidiaResult.MeasurementRIMCheck, ar.MeasurementNoMatch,
-				fmt.Errorf("measurement record %d: no matching RIM hash found", i))
-			return result
-		}
-	}
-
-	nvidiaResult.MeasurementRIMCheck.Status = ar.StatusSuccess
-	log.Debugf("Checking whether Measurements match RIMS: SUCCESS")
 
 	// --- Device certificate and OCSP verification --------------------------
 	err = VerifyDeviceCerts(collateral, parsedChain, GPUevidence.UUID,
@@ -870,61 +987,33 @@ func VerifyNvidia(
 	if err != nil {
 		fail(&nvidiaResult.DeviceRecencyCheck, ar.VerifyCertChain,
 			fmt.Errorf("verifying device certs failed: %w", err))
-		return result
+	} else {
+		nvidiaResult.DeviceRecencyCheck.Status = ar.StatusSuccess
+		log.Debugf("Verifying device certs with OCSP responses: SUCCESS")
 	}
 
-	nvidiaResult.DeviceRecencyCheck.Status = ar.StatusSuccess
-	log.Debugf("Verifying device certs with OCSP responses: SUCCESS")
-
+	// --- Version and supplemental evidence policy checks -------------------
+	policyErr := joinErrs(
+		checkNvidiaMinVersion(&policyCheck.DriverVersion, "driver", driverVersion,
+			nvidiaPolicy.DriverMinVersion, compareVersions),
+		checkNvidiaMinVersion(&policyCheck.VbiosVersion, "vbios", vbiosVersion,
+			nvidiaPolicy.VbiosMinVersion, compareVersions),
+	)
 	if nvidiaExtraSecPolicy != nil {
-		if err := enforceExtraPolicy(GPUevidence.UnsignedMeasurements, nvidiaExtraSecPolicy); err != nil {
-			fail(&nvidiaResult.PolicyCheck, ar.VerifyPolicies,
-				fmt.Errorf("extra security policy violation: %w", err))
-			return result
-		}
+		var err error
+		policyCheck.Supplemental, err = checkSupplementalPolicy(GPUevidence.UnsignedMeasurements,
+			nvidiaExtraSecPolicy)
+		policyErr = joinErrs(policyErr, err)
+	}
+	if policyErr != nil {
+		fail(&policyCheck.Summary, ar.VerifyPolicies, policyErr)
+	} else {
+		policyCheck.Summary.Status = ar.StatusSuccess
 	}
 
-	// --- Version policy checks ---------------------------------------------
-
-	// Both versions are checked before reporting, so that a report which violates both
-	// minimums does not hide the second violation behind the first
-	var policyErrs []error
-
-	// An unset minimum means the version is not constrained. Comparing against
-	// the empty string would fail to parse and reject every report, which would
-	// make a policy that only sets, say, EnforceNonce unusable
-	if nvidiaPolicy.DriverMinVersion != "" {
-		driverCmp, err := compareVersions(driverVersion, nvidiaPolicy.DriverMinVersion)
-		if err != nil {
-			policyErrs = append(policyErrs,
-				fmt.Errorf("failed to compare driver versions: %w", err))
-		} else if driverCmp < 0 {
-			policyErrs = append(policyErrs,
-				fmt.Errorf("driver version %q is below minimum required %q",
-					driverVersion, nvidiaPolicy.DriverMinVersion))
-		}
+	if result.Summary.Status != ar.StatusFail {
+		result.Summary.Status = ar.StatusSuccess
 	}
-
-	if nvidiaPolicy.VbiosMinVersion != "" {
-		vbiosCmp, err := compareVersions(vbiosVersion, nvidiaPolicy.VbiosMinVersion)
-		if err != nil {
-			policyErrs = append(policyErrs,
-				fmt.Errorf("failed to compare vbios versions: %w", err))
-		} else if vbiosCmp < 0 {
-			policyErrs = append(policyErrs,
-				fmt.Errorf("vbios version %q is below minimum required %q",
-					vbiosVersion, nvidiaPolicy.VbiosMinVersion))
-		}
-	}
-
-	if len(policyErrs) > 0 {
-		nvidiaResult.PolicyCheck.Got = fmt.Sprintf("driver %v, vbios %v", driverVersion, vbiosVersion)
-		fail(&nvidiaResult.PolicyCheck, ar.VerifyPolicies, errors.Join(policyErrs...))
-		return result
-	}
-
-	nvidiaResult.PolicyCheck.Status = ar.StatusSuccess
-	result.Summary.Status = ar.StatusSuccess
 
 	return result
 }

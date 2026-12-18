@@ -26,7 +26,7 @@ import (
 
 // The attestation result version
 const (
-	resultVersion = "3.9.0"
+	resultVersion = "3.10.0"
 )
 
 func GetResultVersion() string {
@@ -1109,21 +1109,98 @@ func (r *TdAttributesCheck) PrintErr(format string, args ...interface{}) {
 // attestation report. A check which was never reached, because an earlier one
 // failed, carries the zero status rather than a failure of its own
 type NvidiaResult struct {
-	MeasurementSignatureCheck Result `json:"signatureCheck" cbor:"0,keyasint"`
-	MeasurementRIMCheck       Result `json:"measurementCheck" cbor:"1,keyasint"`
-	RIMSignatureCheck         Result `json:"rimSignatureCheck" cbor:"2,keyasint"`
-	RIMRecencyCheck           Result `json:"rimRecencyCheck" cbor:"3,keyasint"`
-	DeviceRecencyCheck        Result `json:"deviceRecencyCheck" cbor:"4,keyasint"`
-	PolicyCheck               Result `json:"policyCheck" cbor:"5,keyasint"`
+	Architecture              string            `json:"architecture,omitempty" cbor:"0,keyasint,omitempty"`
+	Uuid                      string            `json:"uuid,omitempty" cbor:"1,keyasint,omitempty"`
+	DriverVersion             string            `json:"driverVersion,omitempty" cbor:"2,keyasint,omitempty"`
+	VbiosVersion              string            `json:"vbiosVersion,omitempty" cbor:"3,keyasint,omitempty"`
+	MeasurementSignatureCheck Result            `json:"signatureCheck" cbor:"4,keyasint"`
+	MeasurementRIMCheck       Result            `json:"measurementCheck" cbor:"5,keyasint"`
+	RIMSignatureCheck         Result            `json:"rimSignatureCheck" cbor:"6,keyasint"`
+	RIMRecencyCheck           Result            `json:"rimRecencyCheck" cbor:"7,keyasint"`
+	DeviceRecencyCheck        Result            `json:"deviceRecencyCheck" cbor:"8,keyasint"`
+	PolicyCheck               NvidiaPolicyCheck `json:"policyCheck" cbor:"9,keyasint"`
+	MeasurementMatch          []DigestResult    `json:"measurementMatch,omitempty" cbor:"10,keyasint,omitempty"`
+}
+
+// NvidiaPolicyCheck holds the results of the NVIDIA policy from the manifests. Checks the
+// policy does not constrain carry the zero status
+type NvidiaPolicyCheck struct {
+	Summary       Result                   `json:"summary" cbor:"0,keyasint"`
+	Architecture  Result                   `json:"architecture,omitzero" cbor:"1,keyasint,omitzero"`
+	Uuid          Result                   `json:"uuid,omitzero" cbor:"2,keyasint,omitzero"`
+	DriverVersion Result                   `json:"driverVersion,omitzero" cbor:"3,keyasint,omitzero"`
+	VbiosVersion  Result                   `json:"vbiosVersion,omitzero" cbor:"4,keyasint,omitzero"`
+	Supplemental  *NvidiaSupplementalCheck `json:"supplemental,omitempty" cbor:"5,keyasint,omitempty"`
+}
+
+// NvidiaSupplementalCheck holds the results of the extra security policy, evaluated against the
+// unsigned supplemental evidence
+type NvidiaSupplementalCheck struct {
+	Summary               Result `json:"summary" cbor:"0,keyasint"`
+	Uuid                  Result `json:"uuid,omitzero" cbor:"1,keyasint,omitzero"`
+	InforomOemVersion     Result `json:"inforomOemVersion,omitzero" cbor:"2,keyasint,omitzero"`
+	InforomEccVersion     Result `json:"inforomEccVersion,omitzero" cbor:"3,keyasint,omitzero"`
+	InforomPowerVersion   Result `json:"inforomPowerVersion,omitzero" cbor:"4,keyasint,omitzero"`
+	InforomImageVersion   Result `json:"inforomImageVersion,omitzero" cbor:"5,keyasint,omitzero"`
+	InforomConfigChecksum Result `json:"inforomConfigChecksum,omitzero" cbor:"6,keyasint,omitzero"`
+	InforomValid          Result `json:"inforomValid,omitzero" cbor:"7,keyasint,omitzero"`
+	GspFirmwareVersion    Result `json:"gspFirmwareVersion,omitzero" cbor:"8,keyasint,omitzero"`
+	GspEnabled            Result `json:"gspEnabled,omitzero" cbor:"9,keyasint,omitzero"`
+	GspDefault            Result `json:"gspDefault,omitzero" cbor:"10,keyasint,omitzero"`
+	MigCurrentMode        Result `json:"migCurrentMode,omitzero" cbor:"11,keyasint,omitzero"`
+	MigPendingMode        Result `json:"migPendingMode,omitzero" cbor:"12,keyasint,omitzero"`
+}
+
+// printFailed prints the result only if it failed, as NVIDIA checks which did not run carry
+// the zero status
+func (r *Result) printFailed(format string, args ...interface{}) {
+	if r.Status == StatusFail {
+		r.PrintErr(format, args...)
+	}
 }
 
 func (r *NvidiaResult) PrintErr() {
-	r.MeasurementSignatureCheck.PrintErr("NVIDIA attestation report signature check")
-	r.MeasurementRIMCheck.PrintErr("NVIDIA measurement check against RIM reference values")
-	r.RIMSignatureCheck.PrintErr("NVIDIA RIM signature check")
-	r.RIMRecencyCheck.PrintErr("NVIDIA RIM recency (OCSP) check")
-	r.DeviceRecencyCheck.PrintErr("NVIDIA device certificate recency (OCSP) check")
+	r.MeasurementSignatureCheck.printFailed("NVIDIA attestation report signature check")
+	r.MeasurementRIMCheck.printFailed("NVIDIA measurement check against RIM reference values")
+	for _, m := range r.MeasurementMatch {
+		if !m.Success {
+			log.Warnf("NVIDIA measurement %v %v %q: %x verification failed",
+				m.Index, m.Type, m.Name, m.Digest)
+		}
+	}
+	r.RIMSignatureCheck.printFailed("NVIDIA RIM signature check")
+	r.RIMRecencyCheck.printFailed("NVIDIA RIM recency (OCSP) check")
+	r.DeviceRecencyCheck.printFailed("NVIDIA device certificate recency (OCSP) check")
 	r.PolicyCheck.PrintErr("NVIDIA policy check")
+}
+
+func (r *NvidiaPolicyCheck) PrintErr(format string, args ...interface{}) {
+	r.Summary.printFailed(format, args...)
+	prefix := fmt.Sprintf(format, args...)
+	r.Architecture.printFailed("%v architecture", prefix)
+	r.Uuid.printFailed("%v UUID", prefix)
+	r.DriverVersion.printFailed("%v driver version", prefix)
+	r.VbiosVersion.printFailed("%v VBIOS version", prefix)
+	if r.Supplemental != nil {
+		r.Supplemental.PrintErr("%v supplemental evidence", prefix)
+	}
+}
+
+func (r *NvidiaSupplementalCheck) PrintErr(format string, args ...interface{}) {
+	r.Summary.printFailed(format, args...)
+	prefix := fmt.Sprintf(format, args...)
+	r.Uuid.printFailed("%v UUID", prefix)
+	r.InforomOemVersion.printFailed("%v inforom OEM version", prefix)
+	r.InforomEccVersion.printFailed("%v inforom ECC version", prefix)
+	r.InforomPowerVersion.printFailed("%v inforom power version", prefix)
+	r.InforomImageVersion.printFailed("%v inforom image version", prefix)
+	r.InforomConfigChecksum.printFailed("%v inforom config checksum", prefix)
+	r.InforomValid.printFailed("%v inforom valid", prefix)
+	r.GspFirmwareVersion.printFailed("%v GSP firmware version", prefix)
+	r.GspEnabled.printFailed("%v GSP enabled", prefix)
+	r.GspDefault.printFailed("%v GSP default", prefix)
+	r.MigCurrentMode.printFailed("%v MIG current mode", prefix)
+	r.MigPendingMode.printFailed("%v MIG pending mode", prefix)
 }
 
 func (r *SnpResult) PrintErr() {
