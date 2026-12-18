@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/peer"
 
 	// local modules
 
@@ -74,7 +75,7 @@ func (wrapper GrpcServerWrapper) Serve(addr string, cmc *cmc.Cmc) error {
 	defer listener.Close()
 
 	// Start gRPC server
-	s := grpc.NewServer()
+	s := grpc.NewServer(grpc.UnaryInterceptor(logInterceptor))
 	grpcapi.RegisterCMCServiceServer(s, server)
 
 	err = s.Serve(listener)
@@ -85,9 +86,27 @@ func (wrapper GrpcServerWrapper) Serve(addr string, cmc *cmc.Cmc) error {
 	return nil
 }
 
-func (s *GrpcServer) Attest(ctx context.Context, req *grpcapi.AttestationRequest) (*grpcapi.AttestationResponse, error) {
+// logInterceptor logs each gRPC request and its outcome
+func logInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (any, error) {
+	addr := "unknown"
+	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
+		addr = p.Addr.String()
+	}
+	log.Infof("Received grpc request %v from %v", info.FullMethod, addr)
 
-	log.Info("Received grpc request type 'Attest'")
+	resp, err := handler(ctx, req)
+	if err != nil {
+		log.Warnf("Failed grpc request %v: %v", info.FullMethod, err)
+		return nil, err
+	}
+
+	log.Infof("Sent grpc response %v", info.FullMethod)
+	return resp, nil
+}
+
+func (s *GrpcServer) Attest(ctx context.Context, req *grpcapi.AttestationRequest) (*grpcapi.AttestationResponse, error) {
 
 	if len(s.cmc.Drivers) == 0 {
 		return nil, errors.New("attest: no drivers configured")
@@ -96,6 +115,8 @@ func (s *GrpcServer) Attest(ctx context.Context, req *grpcapi.AttestationRequest
 	if err := grpcapi.CheckVersion(req.Version); err != nil {
 		return nil, fmt.Errorf("version check failed: %w", err)
 	}
+
+	log.Debugf("Peer sent request with %v cached items", len(req.Cached))
 
 	// Request updated OMSP responses if stored ones are too old
 	s.cmc.UpdateOmsps()
@@ -111,18 +132,16 @@ func (s *GrpcServer) Attest(ctx context.Context, req *grpcapi.AttestationRequest
 		Report:  report,
 	}
 
-	log.Info("Served grpc request type 'Attest'")
-
 	return resp, nil
 }
 
 func (s *GrpcServer) Verify(ctx context.Context, req *grpcapi.VerificationRequest) (*grpcapi.VerificationResponse, error) {
 
-	log.Info("Received grpc request type 'Verify'")
-
 	if err := grpcapi.CheckVersion(req.Version); err != nil {
 		return nil, fmt.Errorf("version check failed: %w", err)
 	}
+
+	log.Debugf("Verifying attestation report from peer %q", req.Peer)
 
 	result := verifier.Verify(req.Report, req.Nonce, verifier.VerifyOptions{
 		Policies:        req.Policies,
@@ -148,16 +167,12 @@ func (s *GrpcServer) Verify(ctx context.Context, req *grpcapi.VerificationReques
 		Result:  data,
 	}
 
-	log.Info("Served grpc request type 'Verify'")
-
 	return response, nil
 }
 
 func (s *GrpcServer) Measure(ctx context.Context, req *grpcapi.MeasureRequest) (*grpcapi.MeasureResponse, error) {
 
 	var success bool
-
-	log.Info("Received grpc request type 'Measure'")
 
 	if err := grpcapi.CheckVersion(req.Version); err != nil {
 		return nil, fmt.Errorf("version check failed: %w", err)
@@ -189,14 +204,10 @@ func (s *GrpcServer) Measure(ctx context.Context, req *grpcapi.MeasureRequest) (
 		Success: success,
 	}
 
-	log.Info("Served grpc request type 'Measure'")
-
 	return response, nil
 }
 
 func (s *GrpcServer) TLSCreate(ctx context.Context, req *grpcapi.TLSCreateRequest) (*grpcapi.TLSCreateResponse, error) {
-
-	log.Info("Received grpc request type 'TLSCreate'")
 
 	log.Tracef("Enrolling new key type %v, alg %v", req.KeyConfig.Type, req.KeyConfig.Alg)
 
@@ -223,15 +234,11 @@ func (s *GrpcServer) TLSCreate(ctx context.Context, req *grpcapi.TLSCreateReques
 		KeyId:   keyId,
 	}
 
-	log.Info("Served grpc request type 'TLSCreate'")
-
 	return sr, nil
 }
 
 // Signs TLS handshake data via hardware-based keys
 func (s *GrpcServer) TLSSign(ctx context.Context, req *grpcapi.TLSSignRequest) (*grpcapi.TLSSignResponse, error) {
-
-	log.Info("Received grpc request type 'TLSSign'")
 
 	if err := grpcapi.CheckVersion(req.Version); err != nil {
 		return nil, fmt.Errorf("version check failed: %w", err)
@@ -248,15 +255,11 @@ func (s *GrpcServer) TLSSign(ctx context.Context, req *grpcapi.TLSSignRequest) (
 		SignedContent: signature,
 	}
 
-	log.Info("Served grpc request type 'TLSSign'")
-
 	return sr, nil
 }
 
 // Loads public key for tls certificate
 func (s *GrpcServer) TLSCert(ctx context.Context, req *grpcapi.TLSCertRequest) (*grpcapi.TLSCertResponse, error) {
-
-	log.Info("Received grpc request type 'TLSCert'")
 
 	if err := grpcapi.CheckVersion(req.Version); err != nil {
 		return nil, fmt.Errorf("version check failed: %w", err)
@@ -277,26 +280,21 @@ func (s *GrpcServer) TLSCert(ctx context.Context, req *grpcapi.TLSCertRequest) (
 	}
 	resp.Certificate = internal.WriteCertsPem(certChain)
 
-	log.Info("Served grpc request type 'TLSCert'")
 	return resp, nil
 }
 
 // Fetches the peer cache for a specified peer
 func (s *GrpcServer) PeerCache(ctx context.Context, req *grpcapi.PeerCacheRequest) (*grpcapi.PeerCacheResponse, error) {
 
-	log.Info("Received grpc request type 'PeerCache'")
-
 	if err := grpcapi.CheckVersion(req.Version); err != nil {
 		return nil, fmt.Errorf("version check failed: %w", err)
 	}
 
-	log.Debugf("Collecting peer cache for peer %v", req.Peer)
 	resp := &grpcapi.PeerCacheResponse{
 		Version: grpcapi.GetVersion(),
 		Cache:   s.cmc.PeerCache.GetKeys(req.Peer),
 	}
-
-	log.Info("Served grpc request type 'PeerCache'")
+	log.Debugf("Collected %v peer cache items for peer %q", len(resp.Cache), req.Peer)
 
 	return resp, nil
 }

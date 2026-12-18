@@ -396,20 +396,20 @@ func parseUefiVariableData(buf *bytes.Buffer) *UefiVariableData {
 		// Read binary data into variables
 		variableName, err := readGUID(buf)
 		if err != nil {
-			log.Debugf("Failed to read UEFI variable GUID: %v", err)
+			log.Tracef("Failed to read UEFI variable GUID: %v", err)
 			return uefiVariableData
 		}
 		if err := binary.Read(buf, binary.LittleEndian, &unicodeNameLength); err != nil {
-			log.Debugf("Failed to read unicode name length: %v", err)
+			log.Tracef("Failed to read unicode name length: %v", err)
 			return uefiVariableData
 		}
 		if err := binary.Read(buf, binary.LittleEndian, &variableDataLength); err != nil {
-			log.Debugf("Failed to read variable data length: %v", err)
+			log.Tracef("Failed to read variable data length: %v", err)
 			return uefiVariableData
 		}
 
 		if unicodeNameLength > maxEventDataSize || variableDataLength > maxEventDataSize {
-			log.Debugf("UEFI variable data size exceeds limit: nameLen=%d, dataLen=%d",
+			log.Tracef("UEFI variable data size exceeds limit: nameLen=%d, dataLen=%d",
 				unicodeNameLength, variableDataLength)
 			return uefiVariableData
 		}
@@ -419,7 +419,7 @@ func parseUefiVariableData(buf *bytes.Buffer) *UefiVariableData {
 
 		// Read the amount of data into the []data fields
 		if buf.Len() < 2*nameLen {
-			log.Debug("Skipping incomplete UEFI Variable Data field")
+			log.Trace("Skipping incomplete UEFI Variable Data field")
 			return uefiVariableData
 		}
 
@@ -429,7 +429,7 @@ func parseUefiVariableData(buf *bytes.Buffer) *UefiVariableData {
 
 		if buf.Len() < dataLen {
 			// Just stop reading
-			log.Debug("incomplete UEFI Variable Data field")
+			log.Trace("incomplete UEFI Variable Data field")
 			return uefiVariableData
 		}
 
@@ -458,7 +458,7 @@ func parseUefiVariableData(buf *bytes.Buffer) *UefiVariableData {
 			for i := 0; i < numGuids; i++ {
 				guid, err := readGUID(buf)
 				if err != nil {
-					log.Debugf("Failed to read GUID at index %d: %v", i, err)
+					log.Tracef("Failed to read GUID at index %d: %v", i, err)
 					break
 				}
 				guidArray = append(guidArray, guid)
@@ -491,11 +491,11 @@ func parseEFILoadOption(buf *bytes.Buffer) *EFILoadOption {
 
 	// UEFI Specification Release 2.11, 3.1.3 Load Options EFI_LOAD_OPTION
 	if err := binary.Read(buf, binary.LittleEndian, &efiloadoption.Attributes); err != nil {
-		log.Debugf("Failed to read EFI load option attributes: %v", err)
+		log.Tracef("Failed to read EFI load option attributes: %v", err)
 		return nil
 	}
 	if err := binary.Read(buf, binary.LittleEndian, &filePathListLength); err != nil {
-		log.Debugf("Failed to read EFI file path list length: %v", err)
+		log.Tracef("Failed to read EFI file path list length: %v", err)
 		return nil
 	}
 	descr, err := readUTF16UntilNull(buf)
@@ -511,7 +511,7 @@ func parseEFILoadOption(buf *bytes.Buffer) *EFILoadOption {
 	for {
 		fpl, err := parseEfiDevicePath(buf)
 		if err != nil {
-			log.Debugf("failed to parse UEFI device path: %v", err)
+			log.Tracef("failed to parse UEFI device path: %v", err)
 			break
 		}
 		if fpl != nil {
@@ -598,10 +598,10 @@ func parseEfiDevicePath(buf *bytes.Buffer) (*EFIDevicePath, error) {
 			}
 			var hid, uid uint32
 			if err := binary.Read(buf, binary.LittleEndian, &hid); err != nil {
-				log.Debugf("failed to read HID: %v", err)
+				log.Tracef("failed to read HID: %v", err)
 			}
 			if err := binary.Read(buf, binary.LittleEndian, &uid); err != nil {
-				log.Debugf("failed to read UID: %v", err)
+				log.Tracef("failed to read UID: %v", err)
 			}
 			devicePath.PathName += fmt.Sprintf("ACPI(HID=0x%08X,UID=0x%08X)", hid, uid)
 
@@ -632,11 +632,11 @@ func parseEfiDevicePath(buf *bytes.Buffer) (*EFIDevicePath, error) {
 			// Remaining bytes are strings (HIDSTR, UIDSTR, CIDSTR)
 			strLen := int(length) - 16
 			if strLen < 0 {
-				log.Debugf("malformed ACPI ext HID path length: %d", length)
+				log.Tracef("malformed ACPI ext HID path length: %d", length)
 			}
 			strData := make([]byte, strLen)
 			if _, err := buf.Read(strData); err != nil {
-				log.Debugf("failed to read ACPI extended HID strings: %v", err)
+				log.Tracef("failed to read ACPI extended HID strings: %v", err)
 			}
 
 			parts := readNullStrings(strData, 3)
@@ -805,7 +805,7 @@ func parseSingleUint16(buf *bytes.Buffer) *uint16 {
 		binary.Read(buf, binary.LittleEndian, &out)
 		return &out
 	}
-	log.Debug("Skipping incomplete Datafield")
+	log.Trace("Skipping incomplete Datafield")
 	return nil
 }
 
@@ -815,7 +815,7 @@ func parseSingleUint32(buf *bytes.Buffer) *uint32 {
 		binary.Read(buf, binary.LittleEndian, &out)
 		return &out
 	}
-	log.Debug("Skipping incomplete Datafield")
+	log.Trace("Skipping incomplete Datafield")
 	return nil
 }
 
@@ -825,7 +825,7 @@ func parseEFIBootOrder(buf *bytes.Buffer, size int) []uint16 {
 		binary.Read(buf, binary.LittleEndian, &order)
 		return order
 	}
-	log.Debug("Skipping incomplete Datafield")
+	log.Trace("Skipping incomplete Datafield")
 	return nil
 }
 
@@ -845,7 +845,7 @@ func parseEFISignaturedb(buf *bytes.Buffer, signatureDBSize int) []SignatureData
 		var err error
 		sigdb.SignatureTypeGUID, err = readGUID(buf)
 		if err != nil {
-			log.Debugf("Failed to read signature type GUID: %v", err)
+			log.Tracef("Failed to read signature type GUID: %v", err)
 			break
 		}
 
@@ -858,7 +858,7 @@ func parseEFISignaturedb(buf *bytes.Buffer, signatureDBSize int) []SignatureData
 		//a signature list contains at least its own header, and a signature contains at
 		//least the signature owner GUID
 		if int(signatureListSize) < 28 || signatureSize < 16 {
-			log.Debugf("Invalid signature list (listsize %v, signature size %v)",
+			log.Tracef("Invalid signature list (listsize %v, signature size %v)",
 				signatureListSize, signatureSize)
 			break
 		}
@@ -884,7 +884,7 @@ func parseEFISignaturedb(buf *bytes.Buffer, signatureDBSize int) []SignatureData
 
 			sigOwner, err := readGUID(sig)
 			if err != nil {
-				log.Debugf("Failed to read signature owner GUID: %v", err)
+				log.Tracef("Failed to read signature owner GUID: %v", err)
 				break
 			}
 
@@ -894,7 +894,7 @@ func parseEFISignaturedb(buf *bytes.Buffer, signatureDBSize int) []SignatureData
 				cert.SignatureOwnerGUID = sigOwner
 				cert.Certificates, err = parseVariableDataX509_GUID(sig, certsize)
 				if err != nil {
-					log.Debugf("Failed to parse UEFI certificate: %v", err)
+					log.Tracef("Failed to parse UEFI certificate: %v", err)
 					continue
 				}
 				certs = append(certs, cert)
@@ -914,7 +914,7 @@ func parseEFISignaturedb(buf *bytes.Buffer, signatureDBSize int) []SignatureData
 				hash.Hash = parseVariableDataHash_GUID(sig, SHA384_DIGEST_LEN)
 				hashes = append(hashes, hash)
 			default:
-				log.Debugf("Signature GUID %v", sigdb.SignatureTypeGUID)
+				log.Tracef("Signature GUID %v", sigdb.SignatureTypeGUID)
 			}
 			//incomplete, to support more types: (Unified Extensible Firmware Interface Specification 2.10 p.1427)
 		}
@@ -994,7 +994,7 @@ func parseUefiGPTEvent(buf *bytes.Buffer) *GPTHeader {
 
 		// Bounds-check
 		if numberOfPartitions > maxEventDataSize/128 {
-			log.Debugf("GPT number of partitions exceeds limit: %d", numberOfPartitions)
+			log.Tracef("GPT number of partitions exceeds limit: %d", numberOfPartitions)
 			return partitionTableHeader
 		}
 
@@ -1037,7 +1037,7 @@ func parsePCClientTaggedEvent(buf *bytes.Buffer) *PCClientTaggedEvent {
 
 	//minimum length parsePCClientTaggedEvent 4 B + 4 B
 	if buf.Len() < 8 {
-		log.Debugf("invalid PCClientTaggedEvent data size %v", buf.Len())
+		log.Tracef("invalid PCClientTaggedEvent data size %v", buf.Len())
 		return nil
 	}
 
@@ -1045,18 +1045,18 @@ func parsePCClientTaggedEvent(buf *bytes.Buffer) *PCClientTaggedEvent {
 	var taggedEventDataSize uint32
 	var taggedEventId uint32
 	if err := binary.Read(buf, binary.LittleEndian, &taggedEventId); err != nil {
-		log.Debugf("Failed to read tagged event ID: %v", err)
+		log.Tracef("Failed to read tagged event ID: %v", err)
 		return nil
 	}
 	if err := binary.Read(buf, binary.LittleEndian, &taggedEventDataSize); err != nil {
-		log.Debugf("Failed to read tagged event data size: %v", err)
+		log.Tracef("Failed to read tagged event data size: %v", err)
 		return nil
 	}
 
 	taggedEvent.TaggedEventID = fmt.Sprintf("0x%08X", taggedEventId)
 
 	if buf.Len() < int(taggedEventDataSize) {
-		log.Debugf("skipping incomplete PCClientTaggedEvent buf size %v (expected %v)",
+		log.Tracef("skipping incomplete PCClientTaggedEvent buf size %v (expected %v)",
 			buf.Len(), taggedEventId)
 		return nil
 	}
@@ -1111,7 +1111,7 @@ func parseEFIHandoffTables(buf *bytes.Buffer) *UefiHandoffTablePointer {
 
 		// Bounds-check to prevent overflow in multiplication and excessive allocation
 		if numberOfTables > maxEventDataSize/24 {
-			log.Debugf("EFI handoff table count exceeds limit: %d", numberOfTables)
+			log.Tracef("EFI handoff table count exceeds limit: %d", numberOfTables)
 			return nil
 		}
 

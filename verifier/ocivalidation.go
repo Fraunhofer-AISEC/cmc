@@ -90,7 +90,7 @@ func ValidateConfig(reference, measurement, rules map[string]interface{}) error 
 			switch ruleType := rule.(type) {
 			case string: // Rule specifies a JSON scalar or array of scalars
 
-				log.Debugf(" Rule %v defined for scalar field %q", rule, key)
+				log.Tracef(" Rule %v defined for scalar field %q", rule, key)
 
 				if strings.HasPrefix(ruleType, "replace:") || strings.HasPrefix(ruleType, "additional:") {
 					err := applyEnvRules(ruleType, key, refValue, measureValue)
@@ -139,7 +139,7 @@ func ValidateConfig(reference, measurement, rules map[string]interface{}) error 
 				}
 
 			case []interface{}: // Rule specifies a JSON array of nested objects
-				log.Debugf(" Rules defined for array %v", key)
+				log.Tracef(" Rules defined for array %v", key)
 
 				refArr, refOk := refValue.([]interface{})
 				measurementArr, measurementOk := measureValue.([]interface{})
@@ -194,7 +194,7 @@ func ValidateConfig(reference, measurement, rules map[string]interface{}) error 
 				continue
 
 			case map[string]interface{}: // Rule specifies a nested JSON object
-				log.Debugf(" Rules defined for nested object %v", key)
+				log.Tracef(" Rules defined for nested object %v", key)
 				refMap, refOk := refValue.(map[string]interface{})
 				measurementMap, measurementOk := measureValue.(map[string]interface{})
 				if !refOk || !measurementOk {

@@ -47,7 +47,7 @@ func FetchMetadata(addr string, rootCas []*x509.Certificate,
 	allowSystemRoots bool,
 ) ([][]byte, error) {
 
-	log.Debugf("Creating new HTTP client for fetching metadata")
+	log.Debugf("Fetching metadata from %v", addr)
 
 	// The client does authenticate itself via attestation evidence and/or token as configured
 	client, err := internal.NewHttpClient(rootCas, allowSystemRoots, nil)
@@ -61,7 +61,7 @@ func FetchMetadata(addr string, rootCas []*x509.Certificate,
 	}
 	defer resp.Body.Close()
 
-	log.Debugf("Metadata request response Status: %v", resp.Status)
+	log.Tracef("Metadata request response status: %v", resp.Status)
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("HTTP GET request returned status %v", resp.Status)
 	}
@@ -95,6 +95,7 @@ func FetchMetadata(addr string, rootCas []*x509.Certificate,
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch recursively: %w", err)
 	}
+	log.Debugf("Fetched %v metadata objects from %v", len(data), addr)
 
 	return data, nil
 }
@@ -130,7 +131,7 @@ func fetchDataRecursively(client *http.Client, pre Pre, addr string) ([][]byte, 
 			// Content is a subdirectory, parse recursively
 			content, err := io.ReadAll(resp.Body)
 			if err != nil {
-				log.Errorf("Failed to read response: %v", err)
+				return nil, fmt.Errorf("failed to read HTTP response body: %w", err)
 			}
 
 			var pre Pre
@@ -163,7 +164,7 @@ func request(
 	body io.Reader,
 ) (*http.Response, error) {
 
-	log.Debugf("Sending EST %v request to %v", method, endpoint)
+	log.Tracef("Sending HTTP %v request to %v", method, endpoint)
 
 	req, err := http.NewRequest(method, endpoint, body)
 	if err != nil {
@@ -175,7 +176,7 @@ func request(
 		return nil, fmt.Errorf("failed to perform HTTP request: %w", err)
 	}
 
-	log.Debug("Finished EST HTTP request")
+	log.Trace("Finished HTTP request")
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()

@@ -212,8 +212,8 @@ func CreateSpdmMeasurementResponseMessage11(responseData []byte, signatureLength
 	}
 	res.SpdmVersion = responseData[currentOffset]
 	if res.SpdmVersion != SPDM_SpdmVersion11 {
-		log.Debugf("SPDMVersion is not 0x%X (1.1). Actual version: 0x%X", SPDM_SpdmVersion11, res.SpdmVersion)
-		return nil, ErrSpdmParseError
+		return nil, fmt.Errorf("%w: SPDM version is not 0x%X (1.1), got 0x%X", ErrSpdmParseError,
+			SPDM_SpdmVersion11, res.SpdmVersion)
 	}
 	currentOffset += SPDM_RESPONSE_kSpdmVersionSize
 
@@ -223,8 +223,8 @@ func CreateSpdmMeasurementResponseMessage11(responseData []byte, signatureLength
 	}
 	res.RequestResponseCode = responseData[currentOffset]
 	if res.RequestResponseCode != SPDM_RESPONSE_SpdmReqCodeMeasurements {
-		log.Debugf("RequestResponseCode is not 0x%X (MEASUREMENTS). Actual code: 0x%X", SPDM_REQUEST_SpdmReqCodeGetMeasurements, res.RequestResponseCode)
-		return nil, ErrSpdmParseError
+		return nil, fmt.Errorf("%w: request response code is not 0x%X (MEASUREMENTS), got 0x%X",
+			ErrSpdmParseError, SPDM_RESPONSE_SpdmReqCodeMeasurements, res.RequestResponseCode)
 	}
 	currentOffset += SPDM_RESPONSE_kRequestResponseCodeSize
 
@@ -250,8 +250,7 @@ func CreateSpdmMeasurementResponseMessage11(responseData []byte, signatureLength
 	currentOffset += SPDM_RESPONSE_kNumberOfBlocksSize
 
 	if res.NumberOfBlocks == 0 {
-		log.Debug("NumberOfBlocks is 0. This is not a valid SPDM GET_MEASUREMENTS response.")
-		return nil, ErrSpdmParseError
+		return nil, fmt.Errorf("%w: number of blocks is 0", ErrSpdmParseError)
 	}
 
 	// 6. MeasurementRecordLength (3 bytes, little-endian)
@@ -291,10 +290,9 @@ func CreateSpdmMeasurementResponseMessage11(responseData []byte, signatureLength
 	if currentOffset+opaqueLen > responseDataLen {
 		return nil, ErrSpdmParseError
 	}
-	log.Tracef("OpaqueLen = %d\n", opaqueLen)
+	log.Tracef("OpaqueLen = %d", opaqueLen)
 	if opaqueLen == 0 {
-		log.Errorf("OpaqueData is empty but is required for SPDM GET_MEASUREMENTS response.")
-		return nil, ErrSpdmParseError
+		return nil, fmt.Errorf("%w: opaque data is empty but required", ErrSpdmParseError)
 	}
 
 	// Capture the bounded slice for Opaque Data parsing loops
@@ -335,8 +333,8 @@ func CreateSpdmMeasurementResponseMessage11(responseData []byte, signatureLength
 	}
 
 	if opaqueOffset != len(opaqueDataSlice) {
-		log.Errorf("OpaqueData has %d trailing bytes after parsing.\n", len(opaqueDataSlice)-opaqueOffset)
-		return nil, ErrInternalError
+		return nil, fmt.Errorf("%w: opaque data has %d trailing bytes after parsing", ErrInternalError,
+			len(opaqueDataSlice)-opaqueOffset)
 	}
 
 	// 11. Signature (variable length)
@@ -349,10 +347,9 @@ func CreateSpdmMeasurementResponseMessage11(responseData []byte, signatureLength
 
 	// 12. Final trailing byte verification
 	if currentOffset != responseDataLen {
-		log.Errorf("SPDM GET_MEASUREMENTS response has %d trailing bytes.\n", responseDataLen-currentOffset)
-		return nil, ErrSpdmParseError
+		return nil, fmt.Errorf("%w: response has %d trailing bytes", ErrSpdmParseError,
+			responseDataLen-currentOffset)
 	}
-	log.Tracef("No trailing bytes...\n")
 	return res, nil
 }
 
@@ -410,7 +407,6 @@ func (resp SpdmMeasurementResponse) getVbiosVersion() (string, error) {
 			return GetVBIOSVersion(field.Data)
 		}
 	}
-	log.Debugf("Field vbios version not found!")
 	return "", errors.New("no vbios field in evidence")
 }
 
@@ -420,7 +416,6 @@ func (resp SpdmMeasurementResponse) getDriverVersion() (string, error) {
 			return strings.Trim(string(field.Data), " \t\n\r\x00"), nil
 		}
 	}
-	log.Debugf("Field driver version not found!")
 	return "", errors.New("no driver field in evidence")
 }
 
@@ -436,8 +431,8 @@ func CreateSpdmMeasurementRequestMessage11(requestData []byte) (*SpdmMeasurement
 func (m *SpdmMeasurementRequestMessage11) parse(requestData []byte) error {
 	// Strict size check validation
 	if len(requestData) != SPDM_REQUEST_kRequestLength {
-		log.Debug("SPDM Measurement Request Message11: Invalid request data size")
-		return ErrSpdmParseError
+		return fmt.Errorf("%w: invalid request size %v (expected %v)", ErrSpdmParseError,
+			len(requestData), SPDM_REQUEST_kRequestLength)
 	}
 
 	offset := 0
@@ -446,17 +441,16 @@ func (m *SpdmMeasurementRequestMessage11) parse(requestData []byte) error {
 	m.spdmVersion = requestData[offset]
 	offset += SPDM_REQUEST_SpdmVersionSize
 	if m.spdmVersion != SPDM_SpdmVersion11 {
-		log.Debugf("SPDMVersion is not 0x%X (1.1). Actual version: 0x%x", SPDM_SpdmVersion11, m.spdmVersion)
-		return ErrSpdmParseError
+		return fmt.Errorf("%w: SPDM version is not 0x%X (1.1), got 0x%X", ErrSpdmParseError,
+			SPDM_SpdmVersion11, m.spdmVersion)
 	}
 
 	// 2. Parse & validate Request Response Code
 	m.requestResponseCode = requestData[offset]
 	offset += SPDM_REQUEST_RequestResponseCodeSize
 	if m.requestResponseCode != SPDM_REQUEST_SpdmReqCodeGetMeasurements {
-		log.Debugf("RequestResponseCode is not 0x%X (GET_MEASUREMENTS). Actual code: 0x%x",
-			SPDM_REQUEST_SpdmReqCodeGetMeasurements, m.requestResponseCode)
-		return ErrSpdmParseError
+		return fmt.Errorf("%w: request response code is not 0x%X (GET_MEASUREMENTS), got 0x%X",
+			ErrSpdmParseError, SPDM_REQUEST_SpdmReqCodeGetMeasurements, m.requestResponseCode)
 	}
 
 	// 3. Parse Param1
@@ -477,8 +471,7 @@ func (m *SpdmMeasurementRequestMessage11) parse(requestData []byte) error {
 
 	// 7. Final trailing bytes verification
 	if offset != SPDM_REQUEST_kRequestLength {
-		log.Debug("Trailing bytes after parsing in SPDM Measurement Request Message11")
-		return ErrSpdmParseError
+		return fmt.Errorf("%w: trailing bytes after parsing request", ErrSpdmParseError)
 	}
 
 	return nil

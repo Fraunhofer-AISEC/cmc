@@ -89,9 +89,8 @@ func (p *DukTapePolicyEngine) Validate(result *ar.AttestationResult, policies []
 	// Results can be boolean: In this case, the input result is not modified, but
 	// just checked against the policies
 	if goStr == "true" || goStr == "false" {
-		log.Debug("Received boolean policy validation")
 		ret := goStr == "true"
-		log.Debugf("Policy Validation: %v", ret)
+		log.Debugf("Policy validation returned %v", ret)
 		return ret
 	}
 
@@ -100,15 +99,16 @@ func (p *DukTapePolicyEngine) Validate(result *ar.AttestationResult, policies []
 	// and we need to read back the result. This means, the policies engine can overwrite the
 	// entire result
 	if policyOverwrite {
-		log.Debug("Received attestation result policy validation")
+		log.Debug("Policy validation returned modified attestation result")
 
 		if err := json.Unmarshal([]byte(goStr), &result); err != nil {
-			log.Errorf("Failed to unmarshal policy validation to attestation result: %v", err)
+			log.Warnf("Failed to unmarshal policy validation to attestation result: %v", err)
 			return false
 		}
 		return true
 	} else {
-		log.Debug("Policy overwrite is not configured. Only boolean return allowed")
+		log.Warnf("Policy returned %q, but policy overwrite is not configured. Only boolean return allowed",
+			goStr)
 		return false
 	}
 }

@@ -129,8 +129,6 @@ func (snp *Snp) Init(c *drivers.DriverConfig) error {
 
 func (snp *Snp) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 
-	log.Debug("Collecting SNP evidence")
-
 	if snp == nil {
 		return nil, errors.New("internal error: SNP object is nil")
 	}
@@ -242,7 +240,7 @@ func GetCertsFromExtReport(certTable []byte, uuids [][]byte) ([]*x509.Certificat
 	for _, uuid := range uuids {
 		b := bytes.NewBuffer(certTable)
 		for {
-			log.Debug("Parsing cert table entry..")
+			log.Trace("Parsing cert table entry..")
 			var entry SnpCertTableEntry
 			err := binary.Read(b, binary.LittleEndian, &entry)
 			if err != nil {
@@ -250,14 +248,14 @@ func GetCertsFromExtReport(certTable []byte, uuids [][]byte) ([]*x509.Certificat
 			}
 
 			if entry == (SnpCertTableEntry{}) {
-				log.Debugf("Reached last (zero) SNP cert table entry")
+				log.Tracef("Reached last (zero) SNP cert table entry")
 				break
 			}
 
-			log.Debugf("Found cert table entry with UUID %v", hex.EncodeToString(entry.Uuid[:]))
+			log.Tracef("Found cert table entry with UUID %v", hex.EncodeToString(entry.Uuid[:]))
 
 			if bytes.Equal(entry.Uuid[:], uuid) {
-				log.Debugf("Found cert offset %v length %v", entry.Offset, entry.Length)
+				log.Tracef("Found cert offset %v length %v", entry.Offset, entry.Length)
 				end := uint64(entry.Offset) + uint64(entry.Length)
 				if end > uint64(len(certTable)) {
 					return nil, fmt.Errorf("cert table entry (offset %v, length %v) exceeds table length %v",
@@ -375,17 +373,17 @@ func (snp *Snp) fetchAk() error {
 func provisioningRequired(p string) bool {
 	// Stateless operation always requires provisioning
 	if p == "" {
-		log.Info("SNP Provisioning REQUIRED")
+		log.Debug("SNP Provisioning REQUIRED (no storage path)")
 		return true
 	}
 
 	// If any of the required files is not present, we need to provision
 	if _, err := os.Stat(path.Join(p, akChainFile)); err != nil {
-		log.Info("SNP Provisioning REQUIRED")
+		log.Debug("SNP Provisioning REQUIRED (no AK cert chain)")
 		return true
 	}
 
-	log.Info("SNP Provisioning NOT REQUIRED")
+	log.Debug("SNP Provisioning NOT REQUIRED")
 
 	return false
 }

@@ -415,7 +415,7 @@ func parseBiosMeasurementsV2(data []byte, addEventData bool, algs []tpm2.Algorit
 			entry, skipEvent, err := generateLocalityEntry(int(pcrIndex), eventType, eventData,
 				algs, digests)
 			if err != nil {
-				log.Debug(err)
+				log.Warnf("Failed to generate locality entry for PCR%v: %v", pcrIndex, err)
 			} else {
 				extends = append(extends, entry)
 			}

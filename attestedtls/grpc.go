@@ -61,7 +61,7 @@ func (a GrpcApi) obtainAR(cc *CmcConfig, chbindings []byte, cached []string) ([]
 	}
 	defer cmcconn.Close()
 
-	log.Debug("Contacting backend to obtain AR.")
+	log.Trace("Contacting backend to obtain AR.")
 
 	req := &api.AttestationRequest{
 		Version: api.GetVersion(),
@@ -99,7 +99,7 @@ func (a GrpcApi) verifyAR(
 		return fmt.Errorf("failed to establish connection: %w", err)
 	}
 	defer conn.Close()
-	log.Debug("Contacting backend for AR verification")
+	log.Trace("Contacting backend for AR verification")
 
 	req := &api.VerificationRequest{
 		Version:  api.GetVersion(),
@@ -136,16 +136,7 @@ func (a GrpcApi) verifyAR(
 		log.Tracef("Will not return attestation result: no callback specified")
 	}
 
-	// Check results
-	switch result.Summary.Status {
-	case ar.StatusSuccess:
-		log.Debugf("Attestation report verification successful")
-	case ar.StatusWarn:
-		log.Debugf("Attestation report verification passed with warnings")
-	default:
-		return errors.New("attestation report verification failed")
-	}
-	return nil
+	return checkResult(result)
 }
 
 func (a GrpcApi) fetchSignature(cc *CmcConfig, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
@@ -156,7 +147,7 @@ func (a GrpcApi) fetchSignature(cc *CmcConfig, digest []byte, opts crypto.Signer
 		return nil, fmt.Errorf("failed to establish connection: %w", err)
 	}
 	defer conn.Close()
-	log.Debug("Contacting backend for sign Operation")
+	log.Trace("Contacting backend for sign Operation")
 
 	// Create Sign request
 	req := api.TLSSignRequest{
@@ -256,7 +247,7 @@ func (a GrpcApi) createKey(cc *CmcConfig) (string, error) {
 		return "", fmt.Errorf("failed to establish connection: %w", err)
 	}
 	defer conn.Close()
-	log.Debug("Contacting backend for TLS create operation")
+	log.Trace("Contacting backend for TLS create operation")
 
 	req := api.TLSCreateRequest{
 		Version: api.GetVersion(),

@@ -213,8 +213,6 @@ func VerifyAzure(
 	results = append(results, *VerifyTpm(vtpmEvidence, vtpmCollateral, nonce,
 		[]*x509.Certificate{vtpmAkCert}, false, vtpmRefs, s))
 
-	log.Debugf("Finished verifying Azure measurements")
-
 	return results
 }
 
@@ -241,7 +239,7 @@ func DecodeAzureRtData(data []byte) (*AzureRuntimeData, *AzureRuntimeClaims, err
 		return nil, nil, fmt.Errorf("failed to unmarshal claims: %w", err)
 	}
 
-	DumpAzureRuntimeClaims(&rtdata, &claims, log.Debugf)
+	DumpAzureRuntimeClaims(&rtdata, &claims, log.Tracef)
 
 	return &rtdata, &claims, nil
 }
@@ -304,14 +302,14 @@ func VerifyAzureCoT(rtdataRaw, suppliedNonce, reportNonce []byte, vtpmAkCert *x5
 	if err != nil {
 		return fmt.Errorf("failed to hash azure runtime claims: %w", err)
 	}
-	log.Debugf("Hash runtime claims: %v", hex.EncodeToString(hashRuntimeClaims))
+	log.Tracef("Hash runtime claims: %v", hex.EncodeToString(hashRuntimeClaims))
 
 	// Compare report data with runtime claims
 	if !bytes.Equal(hashRuntimeClaims, reportNonce[:32]) {
 		return fmt.Errorf("HASH(runtime_claims) != REPORTDATA: %v vs. %v",
 			hex.EncodeToString(hashRuntimeClaims), hex.EncodeToString(reportNonce[:32]))
 	}
-	log.Debugf("HASH(runtime_claims) matches REPORTDATA: %v", hex.EncodeToString(hashRuntimeClaims))
+	log.Tracef("HASH(runtime_claims) matches REPORTDATA: %v", hex.EncodeToString(hashRuntimeClaims))
 
 	// Compare supplied nonce with runtime claims nonce
 	claimsNonce, err := hex.DecodeString(rtclaims.UserData)
@@ -322,7 +320,7 @@ func VerifyAzureCoT(rtdataRaw, suppliedNonce, reportNonce []byte, vtpmAkCert *x5
 		return fmt.Errorf("claims nonce %v does not match supplied nonce %x",
 			rtclaims.UserData, fullSuppliedNonce)
 	}
-	log.Debugf("Claims nonce matches supplied nonce: %v", rtclaims.UserData)
+	log.Tracef("Claims nonce matches supplied nonce: %v", rtclaims.UserData)
 
 	// Extract vTPM AK Public from runtime claims
 	if len(rtclaims.Keys) != 2 {
@@ -343,7 +341,7 @@ func VerifyAzureCoT(rtdataRaw, suppliedNonce, reportNonce []byte, vtpmAkCert *x5
 	if !reflect.DeepEqual(claimAkPub, vTpmAkPub) {
 		return fmt.Errorf("vTPM AK pub does not match claims AK pub")
 	}
-	log.Debugf("vTPM AK pub matches claims AK pub")
+	log.Tracef("vTPM AK pub matches claims AK pub")
 
 	log.Debugf("Successfully verified Azure Chain of Trust")
 
@@ -352,7 +350,7 @@ func VerifyAzureCoT(rtdataRaw, suppliedNonce, reportNonce []byte, vtpmAkCert *x5
 
 func GetReportNonce(evidence *ar.Evidence) ([]byte, error) {
 
-	log.Debug("Extracting nonce from hardware report...")
+	log.Trace("Extracting nonce from hardware report")
 
 	switch evidence.Type {
 	case ar.TYPE_EVIDENCE_AZURE_SNP:
@@ -365,21 +363,21 @@ func GetReportNonce(evidence *ar.Evidence) ([]byte, error) {
 }
 
 func getSnpNonce(data []byte) ([]byte, error) {
-	log.Debug("Detected SNP report")
+	log.Trace("Detected SNP report")
 	report, err := DecodeSnpReport(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode SNP report: %w", err)
 	}
-	log.Debug("Successfully extracted nonce")
+	log.Trace("Successfully extracted nonce")
 	return report.ReportData[:], nil
 }
 
 func getTdxNonce(data []byte) ([]byte, error) {
-	log.Debug("Detected TDX report")
+	log.Trace("Detected TDX report")
 	quote, err := DecodeTdxReportV4(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode TDX quote: %w", err)
 	}
-	log.Debug("Successfully extracted nonce")
+	log.Trace("Successfully extracted nonce")
 	return quote.QuoteBody.ReportData[:], nil
 }

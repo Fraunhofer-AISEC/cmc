@@ -165,8 +165,6 @@ func (t *Tpm) Init(c *drivers.DriverConfig) error {
 
 func (t *Tpm) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 
-	log.Debug("Collecting TPM evidence")
-
 	if t == nil {
 		return nil, fmt.Errorf("internal error: tpm object not initialized")
 	}
@@ -299,22 +297,22 @@ func IsTpmProvisioningRequired(storagePath string, checkSrk bool) (bool, error) 
 
 	// Stateless operation always requires provisioning
 	if storagePath == "" {
-		log.Info("TPM Provisioning REQUIRED (no storage path)")
+		log.Debug("TPM Provisioning REQUIRED (no storage path)")
 		return true, nil
 	}
 
 	// If any of the required files is not present, we need to provision
 	if _, err := os.Stat(path.Join(storagePath, akchainFile)); err != nil {
-		log.Info("TPM Provisioning REQUIRED (no AK cert chain)")
+		log.Debug("TPM Provisioning REQUIRED (no AK cert chain)")
 		return true, nil
 	}
 	if _, err := os.Stat(path.Join(storagePath, akFile)); err != nil {
-		log.Info("TPM Provisioning REQUIRED (no AK)")
+		log.Debug("TPM Provisioning REQUIRED (no AK)")
 		return true, nil
 	}
 
 	if !checkSrk {
-		log.Info("TPM Provisioning NOT REQUIRED (vTPM mode)")
+		log.Debug("TPM Provisioning NOT REQUIRED (vTPM mode)")
 		return false, nil
 	}
 
@@ -331,10 +329,10 @@ func IsTpmProvisioningRequired(storagePath string, checkSrk bool) (bool, error) 
 	srkHandle := tpmutil.Handle(0x81000001)
 	_, _, _, err = tpm2.ReadPublic(rwc, srkHandle)
 	if err == nil {
-		log.Info("TPM Provisioning (Credential Activation) NOT REQUIRED")
+		log.Debug("TPM Provisioning (Credential Activation) NOT REQUIRED")
 		return false, nil
 	}
-	log.Info("TPM Provisioning (Credential Activation) REQUIRED")
+	log.Debug("TPM Provisioning (Credential Activation) REQUIRED")
 
 	return true, nil
 }
@@ -390,11 +388,9 @@ func (t *Tpm) GetTpmInfo() (*attest.TPMInfo, error) {
 		return nil, fmt.Errorf("failed to get TPM info - %w", err)
 	}
 
-	log.Tracef("VendorInfo          : %v", tpmInfo.VendorInfo)
-	log.Tracef("FirmwareVersionMajor: %v", tpmInfo.FirmwareVersionMajor)
-	log.Tracef("FirmwareVersionMinor: %v", tpmInfo.FirmwareVersionMinor)
-	log.Tracef("Interface           : %v", tpmInfo.Interface)
-	log.Tracef("Manufacturer        : %v", tpmInfo.Manufacturer.String())
+	log.Debugf("TPM manufacturer %v, vendor info %q, firmware %v.%v, interface %v",
+		tpmInfo.Manufacturer.String(), tpmInfo.VendorInfo, tpmInfo.FirmwareVersionMajor,
+		tpmInfo.FirmwareVersionMinor, tpmInfo.Interface)
 
 	return tpmInfo, nil
 }
@@ -618,9 +614,11 @@ func GetEventLogs(pcrs []int, ctrLog, appendExitBootServices bool, ctrLogFile st
 func GetContainerArtifacts(path string) (*ar.Artifact, error) {
 
 	log.Debugf("Reading container measurements")
-	if _, err := os.Stat(path); err != nil {
-		log.Trace("No container measurements to read")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		log.Debug("No container measurements to read")
 		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("failed to check container measurement file: %w", err)
 	}
 
 	// If CMC container measurements are used, add the list of executed containers
@@ -631,7 +629,7 @@ func GetContainerArtifacts(path string) (*ar.Artifact, error) {
 
 	s, err := ar.DetectSerialization(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to detect atls response serializationt: %v", err)
+		return nil, fmt.Errorf("failed to detect container measurement serialization: %w", err)
 	}
 
 	eventlog := new(ar.Artifact)

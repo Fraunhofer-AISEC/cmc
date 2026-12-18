@@ -345,7 +345,7 @@ func GetRIMUnionForVersions(collateral ar.Collateral, driverVersion string, vbio
 	rimCacheMu.RUnlock()
 	if found {
 		if now().Before(cached.expiresAt) {
-			log.Debugf("Cache HIT for RIM union: %s", cacheKey)
+			log.Tracef("Cache hit for RIM union: %s", cacheKey)
 			return cached.rim, nil
 		}
 		rimCacheMu.Lock()
@@ -415,7 +415,7 @@ func GetRIMUnionForVersions(collateral ar.Collateral, driverVersion string, vbio
 	}
 	rimCacheMu.Unlock()
 
-	log.Debugf("Cache MISS filled for RIM union: %s", cacheKey)
+	log.Tracef("Cache miss filled for RIM union: %s", cacheKey)
 	return rimUnion, nil
 }
 

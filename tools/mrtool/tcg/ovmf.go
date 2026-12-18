@@ -92,7 +92,7 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 		return nil, nil, fmt.Errorf("failed to read ovmf file: %w", err)
 	}
 
-	log.Debugf("VarStore start: %x", 0)
+	log.Tracef("VarStore start: %x", 0)
 
 	// OVMF Layout: Variable Store | FVMAIN_COMPACT | SECFV
 	var VarStoreHdr EfiFirmwareVolumeHeader
@@ -100,7 +100,7 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse variable store header: %w", err)
 	}
-	log.Debugf("VarStore length: %x", VarStoreHdr.FvLength)
+	log.Tracef("VarStore length: %x", VarStoreHdr.FvLength)
 
 	fvMainStart := VarStoreHdr.FvLength
 
@@ -108,13 +108,13 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 		return nil, nil, fmt.Errorf("parsed FVMAIN start (%d) exceeds OVMF (%d)",
 			fvMainStart, len(ovmf))
 	}
-	log.Debugf("FVMAIN start: %x", fvMainStart)
+	log.Tracef("FVMAIN start: %x", fvMainStart)
 
 	fvmain, err := extractFvMain(ovmf[fvMainStart:])
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to extract FVMAIN: %w", err)
 	}
-	log.Debugf("Read fvmain size 0x%x", len(fvmain))
+	log.Tracef("Read fvmain size 0x%x", len(fvmain))
 
 	// Measure PEIFV
 	peiOffset, err := FindFfsSectionInSectionsOffset(fvmain, EFI_SECTION_FIRMWARE_VOLUME_IMAGE)
@@ -124,7 +124,7 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 
 	// EFI_FIRMWARE_VOLUME_HEADER follows EFI_COMMON_SECTION_HEADER (size 4)
 	peiOffset += 4
-	log.Debugf("Found PEIFV offset 0x%x", peiOffset)
+	log.Tracef("Found PEIFV offset 0x%x", peiOffset)
 
 	var PeiHdr EfiFirmwareVolumeHeader
 	err = binary.Read(bytes.NewReader(fvmain[peiOffset:]), binary.LittleEndian,
@@ -132,7 +132,7 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse PEI header: %w", err)
 	}
-	log.Debugf("PEIFV length: 0x%x", PeiHdr.FvLength)
+	log.Tracef("PEIFV length: 0x%x", PeiHdr.FvLength)
 
 	var rv *ar.Component
 	rv, digest, err = CreateExtendRefval(alg, ta, index, digest, fvmain[peiOffset:peiOffset+PeiHdr.FvLength],
@@ -150,7 +150,7 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 
 	// DXEFV EFI_FIRMWARE_VOLUME_HEADER follows PEIFV and own EFI_COMMON_SECTION_HEADER (size 4)
 	dxeOffset += peiOffset + PeiHdr.FvLength + 4
-	log.Debugf("Found DXE offset 0x%x", dxeOffset)
+	log.Tracef("Found DXE offset 0x%x", dxeOffset)
 
 	var DxeHdr EfiFirmwareVolumeHeader
 	err = binary.Read(bytes.NewReader(fvmain[dxeOffset:]), binary.LittleEndian,
@@ -158,7 +158,7 @@ func MeasureOvmf(alg crypto.Hash, ta TrustAnchor, digest []byte,
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse DXE header: %w", err)
 	}
-	log.Debugf("DXE length: 0x%x", DxeHdr.FvLength)
+	log.Tracef("DXE length: 0x%x", DxeHdr.FvLength)
 
 	var rv2 *ar.Component
 	rv2, digest, err = CreateExtendRefval(alg, ta, index, digest,
@@ -179,7 +179,7 @@ func extractFvMain(buf []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse FVMAIN header: %w", err)
 	}
-	log.Debugf("FVMAIN length: %x", FvMainHdr.FvLength)
+	log.Tracef("FVMAIN length: %x", FvMainHdr.FvLength)
 
 	offset, err := findFfsFileAndSectionOffset(buf, FvMainHdr, EFI_FV_FILETYPE_FIRMWARE_VOLUME_IMAGE, EFI_SECTION_GUID_DEFINED)
 	if err != nil {
@@ -196,9 +196,9 @@ func extractFvMain(buf []byte) ([]byte, error) {
 		uint32(section.CommonHeader.Size[1])<<8 |
 		uint32(section.CommonHeader.Size[2])<<16
 
-	log.Debugf("Section DataOffset: %d (0x%x)", section.DataOffset, section.DataOffset)
-	log.Debugf("Section Type: 0x%x", section.CommonHeader.Type)
-	log.Debugf("Section Size: %d (0x%x)", size, size)
+	log.Tracef("Section DataOffset: %d (0x%x)", section.DataOffset, section.DataOffset)
+	log.Tracef("Section Type: 0x%x", section.CommonHeader.Type)
+	log.Tracef("Section Size: %d (0x%x)", size, size)
 
 	if !GuidsEqual(&section.SectionDefinitionGuid, &LzmaDecompressGuid) {
 		return nil, fmt.Errorf("GUID (%v) does not match LZMA decompress GUID (%v)",
@@ -225,22 +225,22 @@ func findFfsFileAndSectionOffset(buf []byte, fv *EfiFirmwareVolumeHeader, fileTy
 	currAddress := uint64(0)
 	endOfFv := fv.FvLength
 
-	log.Debugf("Current address 0x%x", currAddress)
-	log.Debugf("EndOfFirmwareVolume: 0x%x", endOfFv)
+	log.Tracef("Current address 0x%x", currAddress)
+	log.Tracef("EndOfFirmwareVolume: 0x%x", endOfFv)
 
 	sig := make([]byte, 4)
 	binary.LittleEndian.PutUint32(sig, fv.Signature)
 	if !bytes.Equal(sig, EFI_FVH_SIGNATURE) {
 		return 0, fmt.Errorf("unexpected signature %x (expected %x)", sig, EFI_FVH_SIGNATURE)
 	}
-	log.Debugf("Found FVH header signature")
+	log.Tracef("Found FVH header signature")
 
-	log.Debugf("Looping through the FFS files...")
+	log.Tracef("Looping through the FFS files...")
 
 	endOfFile := currAddress + uint64(fv.HeaderLength)
 	for {
 		currAddress := endOfFile
-		log.Debugf("\tCurrent address 0x%x", currAddress)
+		log.Tracef("\tCurrent address 0x%x", currAddress)
 
 		// Align to 8-byte boundary
 		if rem := currAddress % 8; rem != 0 {
@@ -249,7 +249,7 @@ func findFfsFileAndSectionOffset(buf []byte, fv *EfiFirmwareVolumeHeader, fileTy
 		if currAddress >= endOfFv {
 			return 0, fmt.Errorf("address (0x%x) exceeds end of FV (0x%x)", currAddress, endOfFv)
 		}
-		log.Debugf("\tCurrent address aligned 0x%x", currAddress)
+		log.Tracef("\tCurrent address aligned 0x%x", currAddress)
 
 		var file EfiFfsFileHeader
 		r := bytes.NewReader(buf[currAddress:])
@@ -263,7 +263,7 @@ func findFfsFileAndSectionOffset(buf []byte, fv *EfiFirmwareVolumeHeader, fileTy
 		if fileSize < 24 {
 			return 0, fmt.Errorf("invalid FFS file size")
 		}
-		log.Debugf("\tSize: 0x%x", fileSize)
+		log.Tracef("\tSize: 0x%x", fileSize)
 
 		endOfFile = currAddress + fileSize
 
@@ -271,14 +271,14 @@ func findFfsFileAndSectionOffset(buf []byte, fv *EfiFirmwareVolumeHeader, fileTy
 		if file.Type != fileType {
 			continue
 		}
-		log.Debugf("Found file type 0x%x", fileType)
+		log.Tracef("Found file type 0x%x", fileType)
 
 		// Search sections in the file
 		remaining := uint64(len(buf) - r.Len())
 		sections := buf[remaining:]
 		offset, err := FindFfsSectionInSectionsOffset(sections, sectionType)
 		if err == nil {
-			log.Debugf("FOUND FFS Section at offset 0x%x", remaining+offset)
+			log.Tracef("FOUND FFS Section at offset 0x%x", remaining+offset)
 			return remaining + offset, nil
 		} else {
 			return 0, fmt.Errorf("failed to find FFD section: %w", err)
@@ -291,7 +291,7 @@ func FindFfsSectionInSectionsOffset(sections []byte, sectionType uint8) (uint64,
 	offset := uint64(0)
 	end := uint64(len(sections))
 
-	log.Debugf("Looping through FFS file sections within FFS file")
+	log.Tracef("Looping through FFS file sections within FFS file")
 	for {
 		if offset >= end {
 			break
@@ -321,21 +321,21 @@ func FindFfsSectionInSectionsOffset(sections []byte, sectionType uint8) (uint64,
 		if size < 4 {
 			return 0, fmt.Errorf("volume corrupted")
 		}
-		log.Debugf("\tSize: 0x%x", size)
+		log.Tracef("\tSize: 0x%x", size)
 
 		endOfSection := offset + size
 		if endOfSection > end {
 			return 0, fmt.Errorf("volume corrupted")
 		}
-		log.Debugf("\tEndOfSection: 0x%x", endOfSection)
+		log.Tracef("\tEndOfSection: 0x%x", endOfSection)
 
 		if section.Type == sectionType {
-			log.Debugf("Found section type 0x%x", sectionType)
+			log.Tracef("Found section type 0x%x", sectionType)
 			return offset, nil
 		}
 
 		offset = endOfSection
-		log.Debugf("New offset: 0x%x", offset)
+		log.Tracef("New offset: 0x%x", offset)
 	}
 
 	return 0, fmt.Errorf("section not found")

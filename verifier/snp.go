@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -106,29 +107,27 @@ func VerifySnp(
 	// Extract the SNP attestation report data structure
 	s, err := DecodeSnpReport(evidence.Data)
 	if err != nil {
-		log.Warnf("Failed to decode SNP report: %v", err)
-		result.Summary.Fail(ar.ParseEvidence)
+		result.Summary.Fail(ar.ParseEvidence, err)
 		return result
 	}
 
 	certs, err := internal.ParseCertsDer(collateral.Certs)
 	if err != nil || len(certs) == 0 {
-		log.Warnf("Failed to parse certificates: %v", err)
-		result.Summary.Fail(ar.ParseCert)
+		result.Summary.Fail(ar.ParseCert, fmt.Errorf("failed to parse certificates (%v certs): %v",
+			len(certs), err))
 		return result
 	}
 
 	if len(refComponents) == 0 {
-		log.Warn("Could not find SNP reference value")
-		result.Summary.Fail(ar.RefValNotPresent)
+		result.Summary.Fail(ar.RefValNotPresent, errors.New("no SNP reference value present"))
 		return result
 	}
 
 	for _, ref := range refComponents {
 		ta, err := ref.GetTrustAnchor()
 		if err != nil || ta != ar.TRUST_ANCHOR_SNP {
-			log.Warnf("SNP reference value invalid trust anchor %v (err: %v)", ta, err)
-			result.Summary.Fail(ar.RefValType)
+			result.Summary.Fail(ar.RefValType,
+				fmt.Errorf("SNP reference value %v invalid trust anchor %v (err: %v)", ref.Name, ta, err))
 			return result
 		}
 	}
@@ -163,7 +162,6 @@ func VerifySnp(
 	matched, alternatives, errCode, err := matchDirectRefval(crypto.SHA384, s.Measurement[:],
 		refComponents)
 	if err != nil {
-		log.Warnf("Failed to verify SNP reference value: %v", err)
 		result.Summary.Fail(errCode, err)
 		for _, ref := range alternatives {
 			result.Artifacts = append(result.Artifacts,
@@ -434,16 +432,16 @@ func verifySnpSignature(
 
 	// Check that the algorithm is supported
 	if report.SignatureAlgo != ecdsa384_with_sha384 {
-		log.Warnf("Signature Algorithm %v not supported", report.SignatureAlgo)
-		result.SignCheck.Fail(ar.UnsupportedAlgorithm)
+		result.SignCheck.Fail(ar.UnsupportedAlgorithm,
+			fmt.Errorf("signature algorithm %v not supported", report.SignatureAlgo))
 		return result, false
 	}
 
 	// Extract the public key from the certificate
 	pub, ok := certs[0].PublicKey.(*ecdsa.PublicKey)
 	if !ok {
-		log.Warn("Failed to extract ECDSA public key from certificate")
-		result.SignCheck.Fail(ar.ExtractPubKey)
+		result.SignCheck.Fail(ar.ExtractPubKey,
+			errors.New("failed to extract ECDSA public key from certificate"))
 		return result, false
 	}
 
@@ -454,8 +452,7 @@ func verifySnpSignature(
 		log.Debug("Successfully verified SNP report signature")
 		result.SignCheck.Status = ar.StatusSuccess
 	} else {
-		log.Warn("Failed to verify SNP report signature")
-		result.SignCheck.Fail(ar.VerifySignature)
+		result.SignCheck.Fail(ar.VerifySignature, errors.New("invalid SNP report signature"))
 		success = false
 	}
 
@@ -464,8 +461,7 @@ func verifySnpSignature(
 	x509Chains, err := internal.VerifyCertChain(certs[:len(certs)-1], []*x509.Certificate{ca}, []x509.ExtKeyUsage{x509.ExtKeyUsageAny}, now())
 	chainOk := err == nil
 	if !chainOk {
-		log.Warnf("Failed to verify certificate chain: %v", err)
-		result.CertChainCheck.Fail(ar.VerifyCertChain)
+		result.CertChainCheck.Fail(ar.VerifyCertChain, err)
 		success = false
 	} else {
 		log.Debug("Successfully verified SNP certificate chain")
@@ -577,10 +573,10 @@ func verifySnpExtensions(codeName string, cert *x509.Certificate, report *snprep
 	if akType == internal.VCEK {
 		// For Milan and Genoa, the ChipID is 64 bytes. For Turin and later, it
 		// is 8 bytes
-		log.Debugf("VCEK Issuer CN=%q", cert.Issuer.CommonName)
+		log.Tracef("VCEK Issuer CN=%q", cert.Issuer.CommonName)
 		len := 64
 		if strings.Contains(cert.Issuer.CommonName, "Turin") {
-			log.Debug("set chip ID length to 8 for Turin")
+			log.Trace("Set chip ID length to 8 for Turin")
 			len = 8
 		}
 		if r = checkExtensionBuf(cert, oidChipId, report.ChipId[:len]); r.Status != ar.StatusSuccess {
@@ -617,7 +613,7 @@ func DecodeSnpReport(report []byte) (snpreport, error) {
 
 func GetSnpCodeName(familyId, modelId uint8) (string, error) {
 
-	log.Debugf("Get code name for combined family ID 0x%x, combined model id 0x%x",
+	log.Tracef("Get code name for combined family ID 0x%x, combined model id 0x%x",
 		familyId, modelId)
 
 	// SNP report version < 3 does not populate CpuFamilyId/CpuModelId (both read
@@ -714,7 +710,7 @@ func checkExtensionUint8(cert *x509.Certificate, oid string, value uint8) ar.Res
 	for _, ext := range cert.Extensions {
 
 		if ext.Id.String() == oid {
-			log.Debugf("Found %v, length %v, values %v", oid, len(ext.Value), ext.Value)
+			log.Tracef("Found %v, length %v, values %v", oid, len(ext.Value), ext.Value)
 			if len(ext.Value) != 3 && len(ext.Value) != 4 {
 				result := ar.Result{}
 				result.Fail(ar.OidLength, fmt.Errorf("extension %v value unexpected length %v (expected 3 or 4)",

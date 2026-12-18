@@ -65,13 +65,13 @@ func GetOrCreateCert(keyId *string, keyIdFile string, opts ...ConnectionOption[C
 			}
 			err = matchesKeyConfig(cert.Leaf, cc.KeyConfig)
 			if err == nil {
-				log.Tracef("Found key with key id %s", *keyId)
+				log.Debugf("Reusing key with key id %s", *keyId)
 				return cert, nil
 			}
 			log.Warnf("Certificate for key ID %v does not match configuration: %v. Creating new key",
 				*keyId, err)
 		} else {
-			log.Warnf("Failed to retrieve certificate for key ID %v. Creating new key", *keyId)
+			log.Warnf("Failed to retrieve certificate for key ID %v: %v. Creating new key", *keyId, err)
 		}
 	}
 

@@ -38,16 +38,16 @@ func (s *Server) handleVlekCertChain(w http.ResponseWriter, req *http.Request) {
 func (s *Server) serveSnpCertChain(w http.ResponseWriter, req *http.Request, akType internal.AkType) {
 
 	codeName := req.PathValue("codeName")
+	log.Debugf("Received %v cert_chain request for %q from %v", akType, codeName, req.RemoteAddr)
+
 	if err := endorser.ValidateSnpCodeName(codeName); err != nil {
-		writeHttpError(w, http.StatusBadRequest, "%v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "%v", err)
 		return
 	}
 
-	log.Debugf("Received %v cert_chain request for %q from %v", akType, codeName, req.RemoteAddr)
-
 	ca, err := s.snpEndorser.GetSnpCa(codeName, akType)
 	if err != nil {
-		writeHttpError(w, http.StatusBadGateway, "failed to get SNP %v CA chain for %q: %v", akType, codeName, err)
+		writeHttpError(w, req, http.StatusBadGateway, "failed to get SNP %v CA chain for %q: %v", akType, codeName, err)
 		return
 	}
 
@@ -62,28 +62,29 @@ func (s *Server) handleVcek(w http.ResponseWriter, req *http.Request) {
 
 	codeName := req.PathValue("codeName")
 	chipIdHex := req.PathValue("chipId")
+	log.Debugf("Received /vcek request for %q chip %v from %v", codeName, chipIdHex,
+		req.RemoteAddr)
+
 	if err := endorser.ValidateSnpCodeName(codeName); err != nil {
-		writeHttpError(w, http.StatusBadRequest, "%v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "%v", err)
 		return
 	}
 
-	log.Debugf("Received /vcek request from %v", req.RemoteAddr)
-
 	chipId, err := hex.DecodeString(chipIdHex)
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "invalid chip id: %v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "invalid chip id: %v", err)
 		return
 	}
 
 	tcb, err := parseSnpTcbFromQuery(codeName, req.URL.Query())
 	if err != nil {
-		writeHttpError(w, http.StatusBadRequest, "%v", err)
+		writeHttpError(w, req, http.StatusBadRequest, "%v", err)
 		return
 	}
 
 	vcek, err := s.snpEndorser.GetSnpVcek(codeName, chipId, tcb)
 	if err != nil {
-		writeHttpError(w, http.StatusBadGateway, "failed to get VCEK for %q chip %v tcb %x: %v", codeName, chipIdHex, tcb, err)
+		writeHttpError(w, req, http.StatusBadGateway, "failed to get VCEK for %q chip %v tcb %x: %v", codeName, chipIdHex, tcb, err)
 		return
 	}
 

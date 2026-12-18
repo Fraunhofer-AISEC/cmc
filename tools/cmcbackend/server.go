@@ -91,9 +91,7 @@ func (s *server) withCategory(fallback string, handler func(*gin.Context, string
 	return func(c *gin.Context) {
 		category, err := s.resolveCategory(c, fallback)
 		if err != nil {
-			msg := fmt.Sprintf("Invalid request: %v", err)
-			c.IndentedJSON(http.StatusBadRequest, gin.H{"message": msg})
-			log.Warn(msg)
+			writeError(c, http.StatusBadRequest, "Invalid request: %v", err)
 			return
 		}
 		handler(c, category)
@@ -116,7 +114,8 @@ func (s *server) serve() error {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	router := gin.Default()
+	router := gin.New()
+	router.Use(gin.Recovery(), logRequest)
 
 	router.SetTrustedProxies([]string{"127.0.0.1", "::1"})
 
@@ -169,9 +168,7 @@ func getStatistics(c *gin.Context, db *Db, category string) {
 	// Query results from database
 	results, err := db.GetAllStatistics(category)
 	if err != nil {
-		msg := fmt.Sprintf("failed to retrieve statistics: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "failed to retrieve statistics: %v", err)
 		return
 	}
 
@@ -189,9 +186,7 @@ func getResults(c *gin.Context, db *Db, category string) {
 	// Query results from database
 	results, err := db.GetAllResults(category)
 	if err != nil {
-		msg := fmt.Sprintf("failed to retrieve results: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "failed to retrieve results: %v", err)
 		return
 	}
 
@@ -206,23 +201,19 @@ func getEnvelopesByName(c *gin.Context, db *Db, category string) {
 
 	name, err := getName(c)
 	if err != nil {
-		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": fmt.Sprintf("%v", err)})
+		writeError(c, http.StatusBadRequest, "%v", err)
 		return
 	}
 
 	// Get device from database
 	results, err := db.GetEnvelopesByProver(name, category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to retrieve results: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to retrieve results: %v", err)
 		return
 	}
 
 	if len(results) == 0 {
-		msg := fmt.Sprintf("No results for prover %v", name)
-		c.IndentedJSON(http.StatusNotFound, gin.H{"message": msg})
-		log.Debug(msg)
+		writeError(c, http.StatusNotFound, "No results for prover %v", name)
 		return
 	}
 
@@ -237,13 +228,9 @@ func getLatestResults(c *gin.Context, db *Db, category string) {
 	// Query results from database
 	results, err := db.GetLatestResults(category)
 	if err != nil {
-		msg := fmt.Sprintf("failed to retrieve latest results: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "failed to retrieve latest results: %v", err)
 		return
 	}
-
-	log.Trace("Returning latest results..")
 
 	// Send back results
 	c.JSON(http.StatusOK, results)
@@ -256,28 +243,23 @@ func getLatestResult(c *gin.Context, db *Db, category string) {
 
 	name, err := getName(c)
 	if err != nil {
-		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": fmt.Sprintf("%v", err)})
+		writeError(c, http.StatusBadRequest, "%v", err)
 		return
 	}
 
 	// Get latest result from database
 	result, err := db.GetLatestResult(name, category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to retrieve result: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to retrieve result: %v", err)
 		return
 	}
 
 	if len(result) == 0 {
-		msg := fmt.Sprintf("Failed to find result ID %v", name)
-		c.IndentedJSON(http.StatusNotFound, gin.H{"message": msg})
-		log.Debug(msg)
+		writeError(c, http.StatusNotFound, "Failed to find result ID %v", name)
 		return
 	} else if len(result) > 1 {
-		msg := fmt.Sprintf("Invalid number of results %v for %v", len(result), name)
-		c.IndentedJSON(http.StatusNotFound, gin.H{"message": msg})
-		log.Debug(msg)
+		writeError(c, http.StatusInternalServerError, "Invalid number of latest results %v for %v",
+			len(result), name)
 		return
 	}
 
@@ -290,9 +272,7 @@ func postResult(c *gin.Context, db *Db, token []byte, category string) {
 
 	err := authorize(c.Request, token)
 	if err != nil {
-		msg := fmt.Sprintf("Unauthorized request: %v", err)
-		log.Warnf("%v", msg)
-		c.IndentedJSON(http.StatusUnauthorized, gin.H{"message": msg})
+		writeError(c, http.StatusUnauthorized, "Unauthorized request: %v", err)
 		return
 	}
 
@@ -300,18 +280,14 @@ func postResult(c *gin.Context, db *Db, token []byte, category string) {
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to read body: %v", err)
-		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusBadRequest, "Failed to read body: %v", err)
 		return
 	}
 
 	// Store device in database
 	err = db.InsertResult(body, category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to insert data into DB: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to insert data into DB: %v", err)
 		return
 	}
 
@@ -325,9 +301,7 @@ func getOcsfFindings(c *gin.Context, db *Db, category string) {
 
 	results, err := db.GetAllOcsfFindings(category)
 	if err != nil {
-		msg := fmt.Sprintf("failed to retrieve OCSF findings: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "failed to retrieve OCSF findings: %v", err)
 		return
 	}
 
@@ -341,9 +315,7 @@ func postOcsfFinding(c *gin.Context, db *Db, token []byte, category string) {
 
 	err := authorize(c.Request, token)
 	if err != nil {
-		msg := fmt.Sprintf("Unauthorized request: %v", err)
-		log.Warnf("%v", msg)
-		c.IndentedJSON(http.StatusUnauthorized, gin.H{"message": msg})
+		writeError(c, http.StatusUnauthorized, "Unauthorized request: %v", err)
 		return
 	}
 
@@ -351,17 +323,13 @@ func postOcsfFinding(c *gin.Context, db *Db, token []byte, category string) {
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to read body: %v", err)
-		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusBadRequest, "Failed to read body: %v", err)
 		return
 	}
 
 	err = db.InsertOcsfFinding(body, category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to insert OCSF finding into DB: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to insert OCSF finding into DB: %v", err)
 		return
 	}
 
@@ -373,9 +341,7 @@ func postNetworkEvent(c *gin.Context, db *Db, token []byte, category string) {
 
 	err := authorize(c.Request, token)
 	if err != nil {
-		msg := fmt.Sprintf("Unauthorized request: %v", err)
-		log.Warnf("%v", msg)
-		c.IndentedJSON(http.StatusUnauthorized, gin.H{"message": msg})
+		writeError(c, http.StatusUnauthorized, "Unauthorized request: %v", err)
 		return
 	}
 
@@ -383,17 +349,13 @@ func postNetworkEvent(c *gin.Context, db *Db, token []byte, category string) {
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to read body: %v", err)
-		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusBadRequest, "Failed to read body: %v", err)
 		return
 	}
 
 	err = db.InsertNetworkEvent(body, category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to insert network event into DB: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to insert network event into DB: %v", err)
 		return
 	}
 
@@ -407,9 +369,7 @@ func getNetworkEvents(c *gin.Context, db *Db, category string) {
 
 	results, err := db.GetAllNetworkEvents(category)
 	if err != nil {
-		msg := fmt.Sprintf("failed to retrieve network events: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "failed to retrieve network events: %v", err)
 		return
 	}
 
@@ -425,9 +385,7 @@ func getNetworkGraph(c *gin.Context, db *Db, category string) {
 
 	results, err := db.GetNetworkGraph(category)
 	if err != nil {
-		msg := fmt.Sprintf("failed to retrieve network graph: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "failed to retrieve network graph: %v", err)
 		return
 	}
 
@@ -441,23 +399,19 @@ func getResultById(c *gin.Context, db *Db, category string) {
 
 	id, err := getId(c)
 	if err != nil {
-		c.IndentedJSON(http.StatusBadRequest, gin.H{"message": fmt.Sprintf("%v", err)})
+		writeError(c, http.StatusBadRequest, "%v", err)
 		return
 	}
 
 	// Get latest result from database
 	result, err := db.GetResultById(id, category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to retrieve result: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to retrieve result: %v", err)
 		return
 	}
 
 	if len(result) != 1 {
-		msg := fmt.Sprintf("Invalid number of results %v for id %v", len(result), id)
-		c.IndentedJSON(http.StatusNotFound, gin.H{"message": msg})
-		log.Debug(msg)
+		writeError(c, http.StatusNotFound, "Invalid number of results %v for id %v", len(result), id)
 		return
 	}
 
@@ -470,16 +424,12 @@ func getDevices(c *gin.Context, db *Db, category string) {
 	// Get device names from database
 	result, err := db.GetDeviceNames(category)
 	if err != nil {
-		msg := fmt.Sprintf("Failed to retrieve device names: %v", err)
-		c.IndentedJSON(http.StatusInternalServerError, gin.H{"message": msg})
-		log.Warn(msg)
+		writeError(c, http.StatusInternalServerError, "Failed to retrieve device names: %v", err)
 		return
 	}
 
 	if len(result) == 0 {
-		msg := "No device names found"
-		c.IndentedJSON(http.StatusNotFound, gin.H{"message": msg})
-		log.Debug(msg)
+		writeError(c, http.StatusNotFound, "No device names found")
 		return
 	}
 
@@ -512,9 +462,7 @@ func getId(c *gin.Context) (string, error) {
 	id := c.Param("id")
 	idCheck := regexp.MustCompile(`^[0-9a-fA-F]+$`)
 	if !idCheck.MatchString(id) {
-		msg := "id must be a valid hex string"
-		log.Warn(msg)
-		return "", fmt.Errorf("%v", msg)
+		return "", fmt.Errorf("id %q must be a valid hex string", id)
 	}
 	return id, nil
 }
@@ -523,9 +471,31 @@ func getName(c *gin.Context) (string, error) {
 	name := c.Param("name")
 	nameCheck := regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 	if !nameCheck.MatchString(name) {
-		msg := "name must be URL-safe (A-Z a-z 0-9 . _ ~ -)"
-		log.Warn(msg)
-		return "", fmt.Errorf("%v", msg)
+		return "", fmt.Errorf("name %q must be URL-safe (A-Z a-z 0-9 . _ ~ -)", name)
 	}
 	return name, nil
+}
+
+// writeError logs and sends an error response with the given status code. Server errors are
+// logged as errors, missing resources as debug and other rejected requests as warnings
+func writeError(c *gin.Context, status int, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	c.IndentedJSON(status, gin.H{"message": msg})
+	switch {
+	case status >= http.StatusInternalServerError:
+		log.Errorf("%v %v from %v failed with status %v: %v", c.Request.Method,
+			c.Request.URL.Path, c.ClientIP(), status, msg)
+	case status == http.StatusNotFound:
+		log.Debugf("%v %v from %v: %v", c.Request.Method, c.Request.URL.Path, c.ClientIP(), msg)
+	default:
+		log.Warnf("%v %v from %v rejected with status %v: %v", c.Request.Method,
+			c.Request.URL.Path, c.ClientIP(), status, msg)
+	}
+}
+
+// logRequest logs each request with its status through logrus instead of the gin logger
+func logRequest(c *gin.Context) {
+	c.Next()
+	log.Debugf("%v %v from %v: status %v", c.Request.Method, c.Request.URL.Path, c.ClientIP(),
+		c.Writer.Status())
 }

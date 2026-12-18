@@ -256,8 +256,8 @@ commands_params_client=("${report_params} ${result_params}" "--addr ${hostname}:
 
 commands_server_ready_msg=("Wrote attestation response" "Serving under" "Serving HTTPS under")
 
-commands_server_success_msg=("Wrote attestation response" "Server-side aTLS connection complete" "Server-side aHTTPS request completed")
-commands_client_success_msg=("SUCCESS: Verification for Prover" "Client-side aTLS connection complete" "Client-side aHTTPS request completed")
+commands_server_success_msg=("Wrote attestation response" "Server-side aTLS connection .*complete" "Server-side aHTTPS request completed")
+commands_client_success_msg=("SUCCESS: Verification for Prover" "Client-side aTLS connection .*complete" "Client-side aHTTPS request completed")
 
 commands_server_fail_msg=("Wrote attestation response" "attestation report verification failed" "attestation report verification failed")
 commands_client_fail_msg=("FAILED: Verification for Prover" "attestation report verification failed" "attestation report verification failed")

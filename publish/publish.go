@@ -94,8 +94,9 @@ func Publish(resultsAddr, ocsfAddr, networkAddr string, token []byte, file strin
 		err = os.WriteFile(file, data, 0644)
 		if err != nil {
 			log.Warnf("Failed to write: %v", err)
+		} else {
+			log.Debugf("Wrote file %v", file)
 		}
-		log.Debugf("Wrote file %v", file)
 	} else {
 		log.Trace("Will not publish attestation result to file: no file specified")
 	}
@@ -121,7 +122,7 @@ func Publish(resultsAddr, ocsfAddr, networkAddr string, token []byte, file strin
 	if ocsfAddr != "" {
 		if result.Summary.Status != ar.StatusSuccess {
 			findings := CreateDetectionFindings(result)
-			log.Tracef("Publishing %v OCSF detection findings to %v", len(findings), ocsfAddr)
+			log.Debugf("Publishing %v OCSF detection findings to %v", len(findings), ocsfAddr)
 			for _, f := range findings {
 				data, err := json.Marshal(f)
 				if err != nil {
@@ -140,7 +141,7 @@ func Publish(resultsAddr, ocsfAddr, networkAddr string, token []byte, file strin
 
 	// Send lightweight network event for graph visualization
 	if networkAddr != "" {
-		log.Tracef("Publishing network event to %v", networkAddr)
+		log.Debugf("Publishing network event to %v", networkAddr)
 		if result.Verifier.Hostname != "" {
 			event := CreateNetworkEvent(result)
 			data, err := json.Marshal(event)

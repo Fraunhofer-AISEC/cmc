@@ -155,7 +155,7 @@ func UpdateAzureUserData(nonce []byte) error {
 			break
 		}
 	}
-	log.Debugf("Index 0x%x exists: %v", nvIndexTdUserData, indexExists)
+	log.Tracef("Index 0x%x exists: %v", nvIndexTdUserData, indexExists)
 
 	// Define NV space if it doesn't exist
 	if !indexExists {
@@ -228,7 +228,7 @@ func GetAzureUserData() ([]byte, error) {
 		return nil, fmt.Errorf("NVRead failed: %w", err)
 	}
 
-	log.Debugf("Successfully fetched azure user data")
+	log.Tracef("Successfully fetched azure user data")
 
 	// Limit to internal nonce length of 32 bytes
 	return data[:32], nil
@@ -250,14 +250,14 @@ func GetAzureReport() ([]byte, error) {
 		return nil, fmt.Errorf("NVRead failed: %w", err)
 	}
 
-	log.Debugf("Successfully fetched azure report")
+	log.Tracef("Successfully fetched azure report")
 
 	return data, nil
 }
 
 func DecodeAzureReport(data []byte) ([]byte, []byte, error) {
 
-	log.Debugf("Length of azure report: %v", len(data))
+	log.Tracef("Length of azure report: %v", len(data))
 
 	buf := bytes.NewBuffer(data)
 
@@ -268,11 +268,11 @@ func DecodeAzureReport(data []byte) ([]byte, []byte, error) {
 		return nil, nil, fmt.Errorf("failed to decode Azure report header: %w", err)
 	}
 
-	log.Debug("Parsed header")
-	log.Debugf("\tHeader signature       : %v", string(header.Signature[:]))
-	log.Debugf("\tHeader version         : %v", header.Version)
-	log.Debugf("\tHeader payload size    : %v", header.PayloadSize)
-	log.Debugf("\tHeader request type    : %v", header.RequestType)
+	log.Trace("Parsed header")
+	log.Tracef("\tHeader signature       : %v", string(header.Signature[:]))
+	log.Tracef("\tHeader version         : %v", header.Version)
+	log.Tracef("\tHeader payload size    : %v", header.PayloadSize)
+	log.Tracef("\tHeader request type    : %v", header.RequestType)
 
 	if string(header.Signature[:]) != "HCLA" {
 		return nil, nil, fmt.Errorf("unexpected header signature %q. Expected %q", string(header.Signature[:]), "HCLA")
@@ -328,7 +328,7 @@ func GetTdxQuote(report []byte) ([]byte, error) {
 		return nil, fmt.Errorf("failed to decode base64url TDX quote: %w", err)
 	}
 
-	log.Debugf("Successfully retrieved quote")
+	log.Tracef("Successfully retrieved quote")
 
 	return quoteBytes, nil
 }
@@ -366,7 +366,7 @@ func FetchAzureTdxQuote(jsonRequest string) ([]byte, error) {
 		return nil, fmt.Errorf("IMDS response was empty")
 	}
 
-	log.Debug("Successfully fetched quote")
+	log.Trace("Successfully fetched quote")
 
 	return body, nil
 }

@@ -135,8 +135,6 @@ func (a GrpcApi) verify(c *Config) error {
 		return fmt.Errorf("failed to save result: %w", err)
 	}
 
-	log.Debug("Finished verify")
-
 	return nil
 }
 

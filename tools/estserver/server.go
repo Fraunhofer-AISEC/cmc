@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	stdlog "log"
 	"net/http"
 	"net/url"
 	"os"
@@ -124,6 +125,8 @@ func NewServer(c *Config) (*Server, error) {
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		// Route internal server errors such as failed TLS handshakes through logrus
+		ErrorLog: stdlog.New(log.StandardLogger().WriterLevel(log.WarnLevel), "", 0),
 	}
 
 	server := &Server{
@@ -308,10 +311,19 @@ func sendResponse(w http.ResponseWriter, contentType, transferEncoding string, p
 	}
 }
 
-// writeHttpError logs and sends an error response with the given status code
-func writeHttpError(w http.ResponseWriter, status int, format string, args ...interface{}) {
+// writeHttpError logs and sends an error response with the given status code. Server errors
+// are logged as errors, rejected client requests as warnings
+func writeHttpError(w http.ResponseWriter, req *http.Request, status int, format string,
+	args ...interface{},
+) {
 	msg := fmt.Sprintf(format, args...)
-	log.Warnf("%v", msg)
+	if status >= http.StatusInternalServerError {
+		log.Errorf("%v %v from %v failed with status %v: %v", req.Method, req.URL.Path,
+			req.RemoteAddr, status, msg)
+	} else {
+		log.Warnf("%v %v from %v rejected with status %v: %v", req.Method, req.URL.Path,
+			req.RemoteAddr, status, msg)
+	}
 	http.Error(w, msg, status)
 }
 
@@ -321,7 +333,7 @@ func allowMethod(w http.ResponseWriter, req *http.Request, method string) bool {
 		return true
 	}
 	w.Header().Set("Allow", method)
-	writeHttpError(w, http.StatusMethodNotAllowed, "Method %v not allowed for %v", req.Method,
+	writeHttpError(w, req, http.StatusMethodNotAllowed, "Method %v not allowed for %v", req.Method,
 		req.URL.Path)
 	return false
 }
@@ -329,11 +341,13 @@ func allowMethod(w http.ResponseWriter, req *http.Request, method string) bool {
 // writeAuthError rejects a request whose client could not be authenticated. 401 requires a
 // challenge for an HTTP authentication scheme, which only exists for token authentication.
 // Endpoints authenticating via TLS client certificates or attestation respond with 403
-func (s *Server) writeAuthError(w http.ResponseWriter, endpoint string, err error) {
+func (s *Server) writeAuthError(w http.ResponseWriter, req *http.Request, endpoint string,
+	err error,
+) {
 	status := http.StatusForbidden
 	if s.auth[endpoint].Has(internal.AuthToken) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="est"`)
 		status = http.StatusUnauthorized
 	}
-	writeHttpError(w, status, "Failed to authenticate client: %v", err)
+	writeHttpError(w, req, status, "Failed to authenticate client: %v", err)
 }

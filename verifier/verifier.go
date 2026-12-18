@@ -342,11 +342,14 @@ Loop:
 	case ar.StatusSuccess:
 		log.Infof("SUCCESS: Verification for Prover %v (%v)", result.Prover.Hostname, result.Created)
 	case ar.StatusWarn:
-		log.Infof("WARN: Verification for Prover %v (%v)", result.Prover.Hostname, result.Created)
+		log.Warnf("WARN: Verification for Prover %v (%v), error codes: %v", result.Prover.Hostname,
+			result.Created, result.Summary.ErrorCodes)
 	case ar.StatusFail:
-		log.Infof("FAILED: Verification for Prover %v (%v)", result.Prover.Hostname, result.Created)
+		log.Warnf("FAILED: Verification for Prover %v (%v), error codes: %v", result.Prover.Hostname,
+			result.Created, result.Summary.ErrorCodes)
 	default:
-		log.Infof("FAILED UNKNOWN: Verification for Prover %v (%v)", result.Prover.Hostname, result.Created)
+		log.Errorf("FAILED UNKNOWN: Verification for Prover %v (%v), status %q", result.Prover.Hostname,
+			result.Created, result.Summary.Status)
 		result.Summary.Status = ar.StatusFail
 	}
 
@@ -359,6 +362,7 @@ func addMeasurements(result *ar.AttestationResult, name string, ms ...ar.Measure
 	for _, m := range ms {
 		switch m.Summary.Status {
 		case ar.StatusSuccess:
+			log.Debugf("Successfully verified %v measurement", name)
 		case ar.StatusWarn:
 			result.Warn(ar.VerifyMeasurement, fmt.Errorf("%v measurement", name))
 		default:
@@ -526,8 +530,7 @@ func verifyCaFingerprint(ca *x509.Certificate, refFingerprints []string) ar.Resu
 	match, err := internal.MatchCaFingerprint(ca, refFingerprints)
 	if err != nil {
 		if errors.Is(err, internal.ErrParseFingerprint) {
-			log.Warnf("Failed to decode CA fingerprint: %v", err)
-			result.Fail(ar.ParseCAFingerprint)
+			result.Fail(ar.ParseCAFingerprint, err)
 			return result
 		}
 		log.Warnf("Failed to find matching CA fingerprint: %v", err)

@@ -19,13 +19,11 @@ package attestedtls
 
 import (
 	"crypto"
-	"errors"
 	"fmt"
 	"net"
 
 	// local modules
 	"github.com/Fraunhofer-AISEC/cmc/api"
-	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
 )
 
 type SocketApi struct{}
@@ -174,17 +172,7 @@ func (a SocketApi) verifyAR(
 		log.Tracef("Will not return attestation result: no callback specified")
 	}
 
-	// Check results
-	switch verifyResp.Result.Summary.Status {
-	case ar.StatusSuccess:
-		log.Debugf("Attestation report verification successful")
-	case ar.StatusWarn:
-		log.Debugf("Attestation report verification passed with warnings")
-	default:
-		return errors.New("attestation report verification failed")
-	}
-
-	return nil
+	return checkResult(verifyResp.Result)
 }
 
 func (a SocketApi) fetchSignature(cc *CmcConfig, digest []byte, opts crypto.SignerOpts) ([]byte, error) {

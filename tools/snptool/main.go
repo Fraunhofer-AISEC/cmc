@@ -319,11 +319,11 @@ func getVlek(c *Config) (*x509.Certificate, error) {
 		}
 
 		if entry == (snpdriver.SnpCertTableEntry{}) {
-			log.Debugf("Reached last (zero) SNP cert table entry")
+			log.Tracef("Reached last (zero) SNP cert table entry")
 			break
 		}
 
-		log.Debugf("Found cert table entry with UUID %v", hex.EncodeToString(entry.Uuid[:]))
+		log.Tracef("Found cert table entry with UUID %v", hex.EncodeToString(entry.Uuid[:]))
 
 		if bytes.Equal(entry.Uuid[:], snpdriver.VlekUuid) {
 			log.Debugf("Found VLEK offset %v length %v", entry.Offset, entry.Length)

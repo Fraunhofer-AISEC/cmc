@@ -71,7 +71,7 @@ func NewSnpEndorser(
 	allowSystemCerts bool,
 ) (*SnpEndorser, error) {
 
-	log.Debugf("Creating new SNP endorser")
+	log.Debugf("Creating new SNP endorser for %v", baseUrl)
 
 	client, err := internal.NewHttpClient(rootCas, allowSystemCerts, nil)
 	if err != nil {
@@ -117,7 +117,7 @@ func (s *SnpEndorser) GetSnpVcek(codeName string, chipId []byte, tcb uint64) (*x
 	}
 
 	for i := 0; i < snpMaxRetries; i++ {
-		log.Tracef("Requesting SNP VCEK certificate from: %v", url)
+		log.Debugf("Fetching SNP VCEK from %v", url)
 		vcek, statusCode, err := s.DownloadVcek(url)
 		if err == nil {
 			log.Tracef("Successfully downloaded VCEK certificate")
@@ -148,7 +148,7 @@ func (s *SnpEndorser) GetSnpCa(codeName string, akType internal.AkType) ([]*x509
 		return nil, err
 	}
 
-	log.Debugf("Fetching AMD SNP %v CA", codeName)
+	log.Tracef("Fetching AMD SNP %v CA", codeName)
 
 	s.lock()
 	defer s.unlock()
@@ -169,7 +169,7 @@ func (s *SnpEndorser) GetSnpCa(codeName string, akType internal.AkType) ([]*x509
 		return nil, fmt.Errorf("failed to fetch SNP CA: %w", err)
 	}
 
-	log.Debugf("Successfully downloaded SNP CA")
+	log.Tracef("Successfully downloaded SNP CA")
 	joined := bytes.Join(internal.WriteCertsDer(ca), nil)
 	if err := s.cacheSnpCa(joined, key); err != nil {
 		log.Warnf("Failed to cache SNP CA: %v", err)
@@ -202,7 +202,7 @@ func (endorser *SnpEndorser) DownloadVcek(url string) (*x509.Certificate, int, e
 
 func (endorser *SnpEndorser) downloadSnpCa(url string, format certFormat) ([]*x509.Certificate, error) {
 
-	log.Debugf("Requesting Cert from %v", url)
+	log.Debugf("Fetching SNP CA from %v", url)
 
 	resp, err := endorser.client.Get(url)
 	if err != nil {

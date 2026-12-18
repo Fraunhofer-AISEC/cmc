@@ -81,7 +81,7 @@ func NewTdxEndorser(
 	opts ...TdxOption,
 ) (*TdxEndorser, error) {
 
-	log.Debugf("Creating new TDX endorser")
+	log.Debugf("Creating new TDX endorser for %v", baseUrl)
 
 	client, err := internal.NewHttpClient(rootCas, allowSystemCerts, nil)
 	if err != nil {
@@ -122,7 +122,7 @@ func (endorser *TdxEndorser) FetchCollateral(
 	quoteType ar.IntelQuoteType,
 ) (*ar.IntelCollateral, error) {
 
-	log.Tracef("Fetching collateral for FMSPC %v, PCK cert CN=%v, quote type %v", fmspc,
+	log.Debugf("Fetching collateral for FMSPC %v, PCK cert CN=%v, quote type %v", fmspc,
 		pckcert.Subject.CommonName, quoteType)
 
 	caType, err := getCaTypeFromPck(pckcert)
@@ -130,25 +130,25 @@ func (endorser *TdxEndorser) FetchCollateral(
 		return nil, fmt.Errorf("failed to get CA type from PCK cert: %w", err)
 	}
 
-	log.Debug("Fetching TCB Info")
+	log.Trace("Fetching TCB Info")
 	tcbInfo, interTcbInfo, rootTcbInfo, err := endorser.fetchTcbInfo(fmspc, quoteType)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch TCB info: %w", err)
 	}
 
-	log.Debug("Fetching QE Identity")
+	log.Trace("Fetching QE Identity")
 	qeIdentity, interQe, rootQe, err := endorser.fetchQeIdentity(quoteType)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch QE identity: %w", err)
 	}
 
-	log.Debugf("Fetching PCK %v CRL", caType)
+	log.Tracef("Fetching PCK %v CRL", caType)
 	pckCrl, interPckCrl, rootPckCrl, err := endorser.fetchPckCrl(caType)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch PCK CRL: %w", err)
 	}
 
-	log.Debug("Fetching root CA CRL")
+	log.Trace("Fetching root CA CRL")
 	rootCrl, err := endorser.fetchRootCrl(rootQe.CRLDistributionPoints)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Root CA CRL: %w", err)

@@ -112,6 +112,9 @@ func TpmActivateEnroll(
 	akParams attest.AttestationParameters,
 	ekPublic, ekCertDer []byte,
 ) ([]byte, []byte, []byte, error) {
+
+	log.Debugf("Performing TPM activate enroll for CSR %v", csr.Subject.CommonName)
+
 	// Create string with TPM info required for the server to find the
 	// correct EK certificate chain
 	tpmInfo := fmt.Sprintf("%v;%v;%v", tpmManufacturer, tpmMajor, tpmMinor)

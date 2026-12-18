@@ -111,13 +111,13 @@ func (nvidia *Nvidia) savePersistentCerts(certs map[string]string) {
 	cache := PersistentCertCache{Certs: certs}
 	data, err := json.MarshalIndent(cache, "", "  ")
 	if err != nil {
-		log.Errorf("Failed to marshal cert cache: %v", err)
+		log.Warnf("Failed to marshal cert cache: %v", err)
 		return
 	}
 
 	file := filepath.Join(nvidia.StoragePath, certCacheFile)
 	if err := os.WriteFile(file, data, 0644); err != nil {
-		log.Errorf("Failed to write cert cache to %v: %v", file, err)
+		log.Warnf("Failed to write cert cache to %v: %v", file, err)
 	}
 }
 
@@ -154,10 +154,10 @@ func (nvidia *Nvidia) Init(c *drivers.DriverConfig) error {
 		uuid := nvidia.gpuinfos[i].DeviceUUID
 
 		if cachedCert, found := diskCache[uuid]; found && cachedCert != "" {
-			log.Infof("Found cached hardware certificate for GPU UUID: %s", uuid)
+			log.Debugf("Found cached hardware certificate for GPU UUID: %s", uuid)
 			nvidia.gpuinfos[i].certs = cachedCert
 		} else {
-			log.Infof("Cache miss. Fetching device certificate directly from hardware for GPU: %s", uuid)
+			log.Debugf("Cache miss. Fetching device certificate directly from hardware for GPU: %s", uuid)
 
 			device, err := GetHandle((int)(nvidia.gpuinfos[i].Index))
 			if err != nil {
@@ -179,11 +179,13 @@ func (nvidia *Nvidia) Init(c *drivers.DriverConfig) error {
 		nvidia.savePersistentCerts(diskCache)
 	}
 
-	log.Debugf("GPU infos: %v", nvidia.gpuinfos)
+	for _, g := range nvidia.gpuinfos {
+		log.Debugf("GPU %v: %v, UUID %v, driver %v, VBIOS %v", g.Index, g.DeviceName, g.DeviceUUID,
+			g.DriverVersion, g.VBIOSVersion)
+	}
 
 	if err := nvidia.refreshCache(); err != nil {
-		log.Errorf("Failed to populate initial collateral cache: %v", err)
-		return err
+		return fmt.Errorf("failed to populate initial collateral cache: %w", err)
 	}
 
 	return nil
@@ -270,7 +272,7 @@ func (nvidia *Nvidia) GetCollateral() ([]ar.Collateral, error) {
 
 	// Check if cache is empty or if the current time has surpassed the OCSP validity window
 	if len(nvidia.cachedCollaterals) == 0 || time.Now().After(nvidia.earliestExpiry) {
-		log.Info("Cached Nvidia collaterals are missing or OCSP is no longer valid. Refetching...")
+		log.Debug("Cached Nvidia collaterals are missing or OCSP is no longer valid. Refetching...")
 		if err := nvidia.refreshCache(); err != nil {
 			return nil, fmt.Errorf("failed to refresh collateral cache: %w", err)
 		}
@@ -282,8 +284,7 @@ func (nvidia *Nvidia) GetCollateral() ([]ar.Collateral, error) {
 }
 
 func (nvidia *Nvidia) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
-	log.Debug("Collecting Nvidia evidence")
-	log.Debugf("Nvidia gpu infos %v", nvidia.gpuinfos)
+	log.Debugf("Collecting Nvidia evidence for %v GPU(s)", len(nvidia.gpuinfos))
 	evidences := make([]ar.Evidence, len(nvidia.gpuinfos))
 
 	for deviceIdx, infos := range nvidia.gpuinfos {
@@ -291,7 +292,7 @@ func (nvidia *Nvidia) GetEvidence(nonce []byte) ([]ar.Evidence, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to get handle for GPU %d: %w", deviceIdx, err)
 		}
-		log.Debugf("Handle %v for gpu %d", device, deviceIdx)
+		log.Tracef("Handle %v for gpu %d", device, deviceIdx)
 		attReport, err := QueryGPUAttestationReport(device, nonce)
 		if err != nil {
 			return nil, fmt.Errorf("failed to query attestation report for GPU %d: %w", deviceIdx, err)
