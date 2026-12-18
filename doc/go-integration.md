@@ -15,13 +15,20 @@ see [configuration](./configuration.md).
 
 ```go
 // Import the attested TLS package
-import atls "github.com/Fraunhofer-AISEC/cmc/attestedtls"
+import (
+    ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
+    atls "github.com/Fraunhofer-AISEC/cmc/attestedtls"
+)
 
 // Establish attested TLS client connection
 conn, _ := atls.Dial("tcp", "localhost:4443", tlsConf,
     atls.WithCmcAddr("localhost:9955"),
-    atls.WithCmcApi(CmcApi_Socket),
-    // TODO Potentially more configuration options
+    atls.WithCmcApi("socket"),
+    atls.WithMtls(true),
+    atls.WithAttest(atls.Attest_Mutual),
+    atls.WithResultCb(func(result *ar.AttestationResult) {
+        // Process the attestation result of the peer
+    }),
 )
 defer conn.Close()
 
@@ -50,8 +57,9 @@ conf := &CmcConfig{
 // Create an attested TLS listener
 ln, _ := atls.Listen("tcp", "localhost:4443", tlsConf,
     atls.WithCmcAddr("localhost:9955"),
-    atls.WithCmcApi(CmcApi_Socket),
-    // TODO Potentially more configuration options
+    atls.WithCmcApi("socket"),
+    atls.WithMtls(true),
+    atls.WithAttest(atls.Attest_Mutual),
 )
 defer ln.Close()
 
