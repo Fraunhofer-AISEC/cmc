@@ -39,6 +39,60 @@ CBOR (COSE):
 Each key must match the public key of the leaf certificate of its chain. The signed output is
 verified before it is written.
 
+### PKCS#11 Signing
+
+Metadata can be signed with a key held on a PKCS#11 token (hardware or software HSM, smart card)
+using `metatool sign --p11`. The private key never leaves the token.
+
+Requirements:
+
+- A PKCS#11 module for the token, e.g. SoftHSM2, OpenSC or a vendor library, passed with `--lib`.
+- The certificate chain of the signing key via `--x5cs`.
+- The token must hold the keypair to be used for signing.
+- Supported key types are RSA and ECDSA. Ed25519 is not supported with PKCS#11.
+
+#### Key selection
+
+By default, metatool selects the key on the token whose public key matches the leaf certificate of
+the chain, so `--key-id` and `--key-label` are usually not needed. If several keys on the token
+match, metatool aborts and asks for an explicit selection. `--key-id` (hex-encoded) and
+`--key-label` select a specific key and can only be used with a single certificate chain. The
+selected key must still match the certificate.
+
+#### Token PIN
+
+The PIN of the token is read from the `METATOOL_P11_PIN` environment variable. Alternatively, it can
+be passed via the `--pin` flag. This is generally discouraged, since command-line arguments are
+visible in the process list and the shell history. To set the variable without echoing the PIN (bash):
+
+```sh
+read -rs METATOOL_P11_PIN && export METATOOL_P11_PIN
+```
+
+Remove it after signing with `unset METATOOL_P11_PIN`.
+
+#### Examples
+
+```sh
+# The token PIN was previously set in METATOOL_P11_PIN
+metatool sign --p11 --in os.manifest --x5cs leaf.pem,ca.pem \
+    --lib /usr/lib/x86_64-linux-gnu/pkcs11/opensc-pkcs11.so \
+    --token-label "SmartCard-HSM" \
+    --out os.manifest.signed
+```
+
+To select the key explicitly:
+
+```sh
+metatool sign --p11 --in os.manifest --x5cs leaf.pem,ca.pem \
+    --lib /usr/lib/x86_64-linux-gnu/pkcs11/opensc-pkcs11.so \
+    --token-label "SmartCard-HSM" \
+    --key-label "Signing key" --key-id 01 \
+    --out os.manifest.signed
+```
+
+`--p11` cannot be combined with `--keys`, `--prepare` or `--attach`.
+
 ### External Signing
 
 Keys that are not available as files, e.g. in a KMS or HSM, can sign in two steps. `--prepare`

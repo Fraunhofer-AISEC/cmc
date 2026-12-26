@@ -1,0 +1,70 @@
+#!/bin/bash
+
+set -euo pipefail
+
+trap '[ $? -eq 0 ] && exit 0; printf "%s failed\n" "$0"' EXIT
+dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)"
+source "${dir}/bin/utils.sh"
+
+require_bins metatool
+
+if [[ "$#" -lt 1 || "$#" -gt 2 ]]; then
+   echo "Usage: $(basename "$0") <cbor|json> [<output-dir>]"
+   exit 1
+fi
+
+data="${CMC_DATA:-${dir}/data}"
+input="${data}/metadata-raw"
+tmp="${data}/metadata-tmp-p11"
+out="${2:-${data}/metadata-signed-p11}"
+ser="${1}"
+
+if [[ ! -d "${input}" ]]; then
+  echo "Input directory ${input} does not exist. Did you run the setup-cmc script? Abort.."
+  exit 1
+fi
+
+env_file="${data}/p11/p11.env"
+if [[ ! -f "${env_file}" ]]; then
+  echo "PKCS#11 token configuration ${env_file} does not exist. Did you run the setup-p11-token script? Abort.."
+  exit 1
+fi
+source "${env_file}"
+
+echo "Using ${data} as directory for local data"
+
+# Clean start
+rm -rf "${tmp}"
+rm -rf "${out}"
+
+mkdir -p "${tmp}"
+mkdir -p "${out}"
+
+# Iterate over all input metadata
+for path in "${input}/"*; do
+    [[ -e "${path}" ]] || continue
+
+    out_file="$(basename "${path}" | sed 's/\.[^.]*$//').${ser}"
+
+    # Convert to CBOR if specified, otherwise just copy
+    if [[ "${ser,,}" = "cbor" ]]; then
+      metatool convert \
+        --in "${path}" \
+        --out "${tmp}/${out_file}" \
+        --outform cbor
+    else
+      cp "${path}" "${tmp}/${out_file}"
+    fi
+
+    # Sign metadata object using the key held in the PKCS#11 token
+    metatool sign \
+      --in "${tmp}/${out_file}" \
+      --out "${out}/${out_file}" \
+      --x5cs "${P11_CERT},${P11_CA}" \
+      --p11 \
+      --lib "${P11_LIB}" \
+      --token-label "${P11_TOKEN_LABEL}" \
+      --pin "${P11_PIN}" \
+      --key-id "${P11_KEY_ID}" \
+      --key-label "${P11_KEY_LABEL}"
+done
